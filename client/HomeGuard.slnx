@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/tests/">
+    <Project Path="../tests/HomeGuard.Core.Tests/HomeGuard.Core.Tests.csproj" />
+    <Project Path="../tests/HomeGuard.Service.Tests/HomeGuard.Service.Tests.csproj" />
+  </Folder>
+  <Project Path="HomeGuard.Cli/HomeGuard.Cli.csproj" />
+  <Project Path="HomeGuard.Core/HomeGuard.Core.csproj" />
+  <Project Path="HomeGuard.Service/HomeGuard.Service.csproj" />
+</Solution>

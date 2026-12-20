@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Admin tool. Produces homeguard.exe. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>HomeGuard.Cli</RootNamespace>
+    <AssemblyName>homeguard</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HomeGuard.Core\HomeGuard.Core.csproj" />
+  </ItemGroup>
+
+</Project>

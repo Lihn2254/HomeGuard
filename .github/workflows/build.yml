@@ -1,0 +1,29 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore client/HomeGuard.slnx
+
+      - name: Build
+        run: dotnet build client/HomeGuard.slnx --configuration Release --no-restore
+
+      # Integration tests need admin rights and real machine state; they run in the test VM only.
+      - name: Test
+        run: dotnet test --solution client/HomeGuard.slnx --configuration Release --no-build -- --filter-not-trait "Category=Integration"

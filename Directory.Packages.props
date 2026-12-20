@@ -1,0 +1,44 @@
+<Project>
+  <!--
+    Central package management: every NuGet version is pinned here, and projects
+    reference packages without a Version attribute. See docs/mvp_build_plan.md, section 1.3.
+    Microsoft.Extensions.* stay on the 10.0.x line to match the .NET 10 LTS runtime.
+  -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+
+  <!-- Service hosting and Windows APIs -->
+  <ItemGroup>
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
+    <PackageVersion Include="System.Management" Version="10.0.16" />
+  </ItemGroup>
+
+  <!-- Logging -->
+  <ItemGroup>
+    <PackageVersion Include="Serilog.Extensions.Hosting" Version="10.0.0" />
+    <PackageVersion Include="Serilog.Settings.Configuration" Version="10.0.1" />
+    <PackageVersion Include="Serilog.Sinks.File" Version="8.0.0" />
+    <PackageVersion Include="Serilog.Sinks.EventLog" Version="5.0.0" />
+  </ItemGroup>
+
+  <!-- Policy validation. Not referenced yet: confirm the licence terms in M1, NJsonSchema is the fallback. -->
+  <ItemGroup>
+    <PackageVersion Include="JsonSchema.Net" Version="9.7.3" />
+  </ItemGroup>
+
+  <!-- CLI -->
+  <ItemGroup>
+    <PackageVersion Include="System.CommandLine" Version="2.0.16" />
+  </ItemGroup>
+
+  <!-- Tests -->
+  <ItemGroup>
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
+    <PackageVersion Include="Shouldly" Version="4.3.0" />
+  </ItemGroup>
+</Project>

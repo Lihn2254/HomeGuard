@@ -1,0 +1,458 @@
+# HomeGuard: Phase 1 (MVP) Build Plan
+
+*Companion to [project_overview.md](project_overview.md) v1.1. Written December 2026.*
+
+This document covers **Phase 1 only**: local application and website blocking, enforced by a Windows service and configured from a local JSON file. The hub, remote sync, signing, screen time and everything else from phases 2 to 4 are out of scope here, except where a small decision now avoids rework later (these are marked *phase-2 ready*).
+
+---
+
+## Progress tracker
+
+Update the status column as work moves along. The first milestone that is not **Done** is the next thing to build.
+
+| # | Milestone | Status | Depends on |
+|---|---|---|---|
+| M0 | Development environment and repository scaffolding | Done | — |
+| M1 | Policy contract: schema, models, loading, last-known-good | Not started | M0 |
+| M2 | Service skeleton: hosting, logging, config, policy watcher, dev install scripts | Not started | M1 |
+| M3 | App blocking: rule matching engine (pure logic) | Not started | M1 |
+| M4 | App blocking: process monitoring and termination | Not started | M2, M3 |
+| M5 | Web blocking: managed `hosts` section, DNS flush, tamper re-apply | Not started | M2 |
+| M6 | Web blocking: browser DoH policies | Not started | M5 |
+| M7 | Admin CLI and service control channel | Not started | M4, M6 |
+| M8 | Production installer and uninstaller | Not started | M7 |
+| M9 | Acceptance testing in the VM, then deployment to the laptop | Not started | M8 |
+| M10 | *(Optional)* Helper app with "blocked" toasts | Not started | M7 |
+
+Status values: **Not started**, **In progress**, **Blocked**, **Done**. A milestone is Done only when all of its exit criteria are checked.
+
+**Next step:** M1.
+
+---
+
+## 1. Dependencies and environment setup
+
+### 1.1 Development machine
+
+The development machine is Windows 11 Home. Two consequences:
+
+- **Hyper-V is not available** on Home, so the test VM needs VirtualBox or VMware Workstation.
+- **Do not run the service for real on the development machine.** It edits the `hosts` file, writes browser policies and kills processes. Develop and unit-test on the host; run the installed service only in the VM. The service gets a `DryRun` setting (see M2) so it can also run on the host as a console app, logging what it *would* do.
+
+### 1.2 Tools to install on the development machine
+
+| Tool | Version | Purpose | Install |
+|---|---|---|---|
+| Git | latest | Source control | `winget install Git.Git` |
+| .NET SDK | **10.0** (current LTS, supported to Nov 2028) | Build the service, CLI, helper and tests | `winget install Microsoft.DotNet.SDK.10` |
+| IDE | Visual Studio 2026 (Community) with the *.NET desktop development* workload, **or** VS Code with the C# Dev Kit, **or** JetBrains Rider | Editing and debugging | `winget install Microsoft.VisualStudio.Community` or `winget install Microsoft.VisualStudioCode` |
+| PowerShell | 7.x | Installer scripts, automation | `winget install Microsoft.PowerShell` |
+| Sysinternals Suite | latest | Process Explorer (inspect processes, version info, signatures), Process Monitor, `sigcheck` | `winget install Microsoft.Sysinternals.Suite` |
+| VirtualBox 7.x **or** VMware Workstation Pro (free for personal use) | latest | Test VM (Windows 11 needs virtual TPM 2.0 and Secure Boot; both products support them) | `winget install Oracle.VirtualBox` |
+| Windows 11 ISO | current release | Installing the test VM | Microsoft's "Download Windows 11" page (Media Creation Tool or ISO) |
+
+**Not needed in phase 1:** Node.js, SQLite, cloudflared, Tailscale. Those arrive with the hub in phase 2.
+
+Verify the toolchain:
+
+```powershell
+git --version
+dotnet --list-sdks        # expect a 10.0.x entry
+pwsh --version
+```
+
+### 1.3 NuGet packages
+
+Managed centrally in `Directory.Packages.props` at the repository root so versions are pinned in one place. Microsoft.Extensions.* packages stay on the 10.0.x line to match the .NET 10 LTS runtime.
+
+| Package | Used by | Purpose |
+|---|---|---|
+| `Microsoft.Extensions.Hosting` | Service | Generic host, DI, configuration, background services |
+| `Microsoft.Extensions.Hosting.WindowsServices` | Service | Run the worker as a Windows service (`UseWindowsService`) |
+| `System.Management` | Service | WMI `Win32_ProcessStartTrace` subscription |
+| `Serilog.Extensions.Hosting`, `Serilog.Settings.Configuration` | Service, CLI | Logging pipeline configured from `appsettings.json` |
+| `Serilog.Sinks.File` | Service | Rolling log files |
+| `Serilog.Sinks.EventLog` | Service | Warnings and errors to the Windows Event Log |
+| `JsonSchema.Net` (json-everything) | Core | JSON Schema validation (draft 2020-12) on top of `System.Text.Json`. Check its licence terms before adopting; `NJsonSchema` is the fallback. |
+| `System.CommandLine` (2.x) | CLI | Argument parsing for `homeguard` commands |
+| `xunit.v3`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk` | Tests | Test framework |
+| `Shouldly` *(optional)* | Tests | Readable assertions (avoid FluentAssertions v8+, which is commercially licensed) |
+
+Win32 APIs that have no managed wrapper are called through `[LibraryImport]` P/Invoke in a single `NativeMethods` class:
+
+| API | DLL | Used for |
+|---|---|---|
+| `OpenProcess`, `QueryFullProcessImageNameW` | kernel32 | Image path of a newly started process |
+| `GetPackageFamilyName` | kernel32 | Package family name of Store app processes |
+| `WinVerifyTrust` (+ `WTHelperProvDataFromStateData` etc.) | wintrust | Verify Authenticode signature and read the signer (publisher) |
+| `DnsFlushResolverCache` | dnsapi | Flush the DNS cache (fallback: run `ipconfig /flushdns`) |
+| `OpenProcessToken`, `GetTokenInformation` | advapi32 | Owner and elevation of a process, for the exemption rules in M4 |
+
+### 1.4 Test VM setup (do this during M0, before any enforcement code exists)
+
+1. Create a VM: 2+ vCPUs, 4–8 GB RAM, 64 GB disk, EFI + Secure Boot + TPM 2.0 enabled.
+2. Install **Windows 11 Home** from the ISO (activation is not needed for testing).
+3. Create two local accounts that mirror the real laptop:
+   - `hgadmin`: Administrator, password known only to you.
+   - `kid`: **Standard user**.
+4. Install Chrome, Edge (built in) and Firefox. Sign in to nothing.
+5. Install the Sysinternals Suite.
+6. Set up a way to move builds into the VM: a shared folder (read-only from the VM side) or copying a zip.
+7. Take a snapshot named **`baseline-clean`**. Every acceptance run in M9 starts from this snapshot, and any experiment that goes wrong is undone by reverting to it.
+
+### 1.5 Repository scaffolding
+
+Target layout for the end of phase 1 (follows section 4 of the overview; `hub/` is not created yet):
+
+```
+HomeGuard/
+  .editorconfig
+  .gitattributes              # normalise line endings; *.ps1 and *.json as text
+  .gitignore                  # standard VisualStudio .gitignore + publish/ output
+  global.json                 # pins the .NET SDK feature band and opts into Microsoft.Testing.Platform
+  Directory.Build.props       # net10.0-windows, Nullable, warnings as errors, analyzers (applies to client/ and tests/)
+  Directory.Packages.props    # central package versions
+  .github/workflows/build.yml # CI: build + non-integration tests on windows-latest
+  README.md
+  schema/
+    policy.schema.json        # the shared policy contract
+  testdata/
+    policies/
+      valid/                  # policies that must load
+      invalid/                # policies that must be rejected, one defect per file
+    hosts/                    # sample hosts files for merge tests
+  client/
+    HomeGuard.slnx
+    HomeGuard.Core/           # policy model, loading, validation, matching, hosts rendering
+    HomeGuard.Service/        # Windows service (worker)
+    HomeGuard.Cli/            # admin tool, executable name: homeguard.exe
+    HomeGuard.Helper/         # optional, M10
+  tests/
+    HomeGuard.Core.Tests/         # pure unit tests, run anywhere
+    HomeGuard.Service.Tests/      # tests needing Windows APIs; some need admin (VM only)
+  installer/
+    Install-HomeGuard.ps1
+    Uninstall-HomeGuard.ps1
+    dev/                      # quick dev-loop scripts used inside the VM
+  docs/
+    project_overview.md
+    mvp_build_plan.md
+```
+
+**Design rule for testability:** everything that decides *what* to do lives in `HomeGuard.Core` as pure code (rule matching, hosts text merging, policy validation). Everything that *does* it (WMI, killing processes, writing files and registry) lives in `HomeGuard.Service` behind small interfaces (`IProcessInspector`, `IProcessTerminator`, `IHostsFile`, `IRegistryWriter`, `IClock`). Core is unit-tested on the host; the thin Windows layer is tested in the VM.
+
+---
+
+## 2. Decisions to settle before or during M1
+
+These are not answered by the overview and affect the code. Recommended defaults are given; record the final choice in this file.
+
+| # | Question | Recommended default |
+|---|---|---|
+| D1 | Which apps and sites go in the first policy? (open question from the overview) | Collect 3–5 real apps and 5–10 domains before M3. They become the M9 test cases. Use `homeguard inspect` (M7) to get exact rule values. |
+| D2 | Should app rules apply to administrators too? A rule like `cmd.exe` would otherwise lock out the admin account. | **No.** Only enforce on processes in an interactive session (session ID ≠ 0) whose token is **not elevated and not a member of Administrators**. The child's standard account is always covered; `hgadmin` keeps full control. |
+| D3 | What does a rule with `originalFileName` do when the exe has no version info? | Fall back to the image's actual file name and log that the fallback was used. |
+| D4 | What does the service do on first start with no valid policy and no last-known-good? | Run with an empty policy (enforce nothing), log an error to the Event Log, keep watching for a valid file. |
+| D5 | Should the policy file be readable by the child? | No. ACL on `%ProgramData%\HomeGuard\` is SYSTEM + Administrators only, as in the overview. |
+| D6 | Service name and paths | Service `HomeGuard`, binaries in `%ProgramFiles%\HomeGuard\`, data in `%ProgramData%\HomeGuard\` (`policy.json`, `policy.lkg.json`, `state.json`, `logs\`). |
+
+---
+
+## 3. Milestones
+
+Each milestone lists its goal, tasks, deliverables and exit criteria. Estimates are rough, in part-time working days.
+
+### M0: Development environment and repository scaffolding (≈1 day)
+
+**Goal:** a building, testing, empty solution, plus a test VM ready to receive it.
+
+**Tasks**
+
+- [x] Install the tools in section 1.2 and verify them.
+- [x] Build the test VM as in section 1.4 and take the `baseline-clean` snapshot.
+- [x] Commit the move of `project_overview.md` into `docs/`.
+- [x] Add `.gitignore`, `.gitattributes`, `.editorconfig`, `global.json` (`"rollForward": "latestFeature"`), `README.md`.
+- [x] Create `client/HomeGuard.slnx` with Core, Service (`dotnet new worker`), Cli (`dotnet new console`) and the two test projects.
+- [x] Add `Directory.Build.props` (repository root, so `tests/` inherits it too): `TargetFramework=net10.0-windows`, `Nullable=enable`, `TreatWarningsAsErrors=true`, `AnalysisLevel=latest-recommended`, `ImplicitUsings=enable`.
+- [x] Add `Directory.Packages.props` with the packages from section 1.3. (`JsonSchema.Net` is pinned but not referenced until its licence is confirmed in M1.)
+- [x] *(Optional but cheap)* GitHub Actions workflow on `windows-latest`: `dotnet build` + `dotnet test --solution client/HomeGuard.slnx -- --filter-not-trait "Category=Integration"`.
+
+**Exit criteria**
+
+- [x] `dotnet build client/HomeGuard.slnx` and `dotnet test --solution client/HomeGuard.slnx` succeed from a clean clone. (`dotnet test` on the .NET 10 SDK needs `--solution` because the repository uses Microsoft.Testing.Platform.)
+- [x] The VM boots, both accounts exist, `kid` is a Standard user, the snapshot exists.
+
+---
+
+### M1: Policy contract, models, loading and last-known-good (≈2 days)
+
+**Goal:** the policy format is pinned down by a JSON Schema, and the client can load a policy file safely: valid files are applied, invalid ones are rejected without losing the previous policy.
+
+**Tasks**
+
+- [ ] Write `schema/policy.schema.json` (draft 2020-12) from overview section 3.4:
+  - `schemaVersion`: `const: 1`. `policyVersion`: integer ≥ 1. `updatedAtUtc`: `date-time` string.
+  - `apps.blocked[]`: `label` (required, non-empty) and `match` with the four optional fields; **at least one** match field must be non-null (enforce with `anyOf` / `minProperties`).
+  - `sha256`: `^[A-Fa-f0-9]{64}$`. `originalFileName`: ends in `.exe`. `packageFamilyName`: `^[^_]+_[a-z0-9]{13}$`.
+  - `web.blockedDomains[]`: `domain` as a lower-case hostname pattern (no scheme, path, port or wildcard), `includeWww` boolean, `subdomains` array of single DNS labels.
+  - `screenTime`: `null` only in schema v1 (reserved for phase 3).
+  - `additionalProperties: false` everywhere, so typos are errors instead of silently ignored rules.
+- [ ] Add fixtures in `testdata/policies/valid/` (minimal, full example from the overview, apps-only, web-only, empty lists) and `invalid/` (one defect per file: bad JSON, wrong `schemaVersion`, empty match, bad hash, domain with `https://`, unknown property, etc.). *Phase-2 ready:* the hub's Vitest suite will reuse these same files.
+- [ ] Hand-write C# records in `HomeGuard.Core/Policy/` (`Policy`, `AppRule`, `AppMatch`, `DomainRule`) with `System.Text.Json` source generation. Generating them from the schema is optional; a test that round-trips every valid fixture keeps them in step.
+- [ ] `PolicyLoader`: read bytes → validate against the schema (embedded resource) → deserialize → semantic checks the schema cannot express (duplicate domains, a rule that would match a protected process name) → return `Result<Policy, PolicyError[]>`. *Phase-2 ready:* it takes raw bytes, so signature verification can later be inserted before parsing.
+- [ ] `PolicyStore`: holds the current policy; on a successful load, atomically writes `policy.lkg.json` (temp file + `File.Replace`); on failure, keeps the current policy and records the error. Implements decision D4.
+- [ ] Normalisation helpers: domains lower-cased and IDN-converted to punycode, filenames compared case-insensitively.
+
+**Exit criteria**
+
+- [ ] Every file in `testdata/policies/valid/` loads; every file in `invalid/` is rejected with a readable error naming the field.
+- [ ] Unit tests prove a bad file after a good one leaves the good one active and the LKG file unchanged.
+
+---
+
+### M2: Service skeleton (≈2 days)
+
+**Goal:** a Windows service that installs, starts automatically, recovers from crashes, logs, and reloads the policy when the file changes. No enforcement yet.
+
+**Tasks**
+
+- [ ] `Program.cs`: generic host with `UseWindowsService(o => o.ServiceName = "HomeGuard")`, Serilog, DI registrations.
+- [ ] `appsettings.json` (service settings, **separate from the policy**): `DataDirectory`, `HostsFilePath` (overridable for tests), `DryRun` (default `false`), `ProcessSweepIntervalSeconds`, `HostsCheckIntervalSeconds`.
+- [ ] Logging: rolling daily files in `%ProgramData%\HomeGuard\logs\` (keep 14 days); `Warning`+ to the Event Log under source `HomeGuard` (the source is registered by the install script, since that needs admin).
+- [ ] `PolicyWatcherService` (`BackgroundService`): `FileSystemWatcher` on `policy.json` with ~500 ms debounce, plus a periodic re-read as a backstop in case events are missed. Raises a `PolicyChanged` event consumed by the enforcers built in M4–M6.
+- [ ] Start-up order: load policy (or LKG, per D4) **before** enforcers start, so there is no unprotected window after boot.
+- [ ] Unhandled-exception handling: log and let the process exit, so the service recovery settings restart it (better than limping on in a bad state).
+- [ ] Dev scripts in `installer/dev/`: `Publish.ps1` (`dotnet publish -c Release -r win-x64 --self-contained -p:PublishSingleFile=true`, no trimming), `Install-Dev.ps1`, `Uninstall-Dev.ps1`. Install-Dev:
+  - copies binaries to `%ProgramFiles%\HomeGuard\`
+  - creates `%ProgramData%\HomeGuard\` with a protected ACL (inheritance off; SYSTEM and Administrators full control only)
+  - `New-Service -Name HomeGuard -StartupType Automatic -BinaryPathName ...`
+  - `sc.exe failure HomeGuard reset= 86400 actions= restart/5000/restart/5000/restart/60000`
+  - registers the Event Log source
+
+**Exit criteria**
+
+- [ ] In the VM: the service installs, starts, survives a reboot, and is restarted within ~5 s after being killed from Task Manager as `hgadmin`.
+- [ ] Editing `policy.json` produces a "policy reloaded, version N" log line; a broken edit produces an error log line and the previous version stays active.
+- [ ] Logged in as `kid`: `sc stop HomeGuard` is denied, and `%ProgramData%\HomeGuard\` cannot be opened.
+
+---
+
+### M3: App blocking, rule matching engine (≈1–2 days, can run in parallel with M2)
+
+**Goal:** given facts about a process, decide whether it is blocked. Pure, fully unit-tested logic.
+
+**Tasks**
+
+- [ ] `ProcessFacts` record: `Pid`, `ImagePath`, `OriginalFileName?`, `Sha256?` (lazy), `Publisher?` (lazy), `PackageFamilyName?`, `SessionId`, `IsElevated`, `IsAdminMember`.
+- [ ] `AppRuleMatcher`: a rule matches when **all of its non-null fields** match; a process is blocked when **any** rule matches (overview section 3.4). Comparisons case-insensitive; publisher compared on the signer's subject CN. Decision D3 for missing version info.
+- [ ] Lazy, cached fact gathering: only hash or check signatures if some rule actually uses `sha256` or `publisher`. Cache by `(path, file size, last write time)` so repeated launches are cheap.
+- [ ] `ProtectedProcesses`: a hard-coded safety list that is never killed regardless of policy: `System`, `smss.exe`, `csrss.exe`, `wininit.exe`, `winlogon.exe`, `services.exe`, `lsass.exe`, `svchost.exe`, `dwm.exe`, `explorer.exe`, `fontdrvhost.exe`, `sihost.exe`, `ctfmon.exe`, `LogonUI.exe`, `userinit.exe`, `taskhostw.exe`, `RuntimeBroker.exe`, `SearchHost.exe`, `StartMenuExperienceHost.exe`, `ShellExperienceHost.exe`, `MsMpEng.exe`, plus HomeGuard's own executables. Match on full path under `%windir%` where possible, so a renamed game called `explorer.exe` in the Downloads folder is *not* protected.
+- [ ] `EnforcementScope`: implements decision D2 (skip session 0, skip elevated or admin-owned processes).
+- [ ] The validator from M1 rejects rules that would match a protected process.
+
+**Exit criteria**
+
+- [ ] Unit tests cover: each match field alone, combined fields (all must match), renamed exe still matched by original filename, protected process never blocked, admin/elevated process exempt, missing version info fallback.
+
+---
+
+### M4: App blocking, process monitoring and termination (≈2–3 days)
+
+**Goal:** blocked apps are closed within about a second of launch.
+
+**Tasks**
+
+- [ ] `ProcessStartWatcher`: WMI `ManagementEventWatcher` on `SELECT * FROM Win32_ProcessStartTrace` (needs SYSTEM/admin, which the service has). On each event, gather facts by PID via `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW`, `FileVersionInfo`, token info and `GetPackageFamilyName`.
+- [ ] Handle the race where the process exits before inspection (treat as "nothing to do", log at debug level).
+- [ ] **Startup scan:** on service start and on every policy change, enumerate running processes and apply the policy, so an app already running when a rule is added gets closed.
+- [ ] **Periodic sweep** (default every 15 s) as a safety net for missed WMI events and for watcher reconnection after errors.
+- [ ] Reconnect the WMI watcher automatically if it faults (`Stopped` event), with backoff.
+- [ ] `ProcessTerminator`: `Process.Kill(entireProcessTree: true)`; re-check the protected list and scope immediately before killing. Honour `DryRun` (log only).
+- [ ] Log every block as a structured event: rule label, which fields matched, image path, PID, user, session.
+- [ ] Respect the pause state (M7 adds the command; here just read `state.json` → `pausedUntilUtc`).
+- [ ] *Optional later upgrade, not MVP:* ETW kernel process provider for lower latency.
+
+**Exit criteria (in the VM, as `kid`)**
+
+- [ ] A blocked app is closed within ~1 s of launch, measured from the log timestamps.
+- [ ] Copying and renaming the blocked exe (e.g. `notgame.exe`) is still blocked via original filename.
+- [ ] A blocked Store app (matched by package family name) is closed.
+- [ ] The same app launched by `hgadmin` "Run as administrator" is *not* closed (D2).
+- [ ] An app running before the rule was added is closed after the policy is saved.
+
+---
+
+### M5: Web blocking, managed `hosts` section (≈2 days)
+
+**Goal:** blocked domains resolve to nothing, the `hosts` file section is owned by HomeGuard and restored if altered.
+
+**Tasks**
+
+- [ ] `HostsSectionRenderer` (Core, pure): policy → lines. For each domain: the domain itself, `www.` if `includeWww`, and each listed subdomain; each name mapped to both `0.0.0.0` and `::`. Sorted and de-duplicated for stable output.
+- [ ] `HostsFileMerger` (Core, pure): replace the text between markers, keeping everything outside them byte-for-byte:
+  ```
+  # >>> HomeGuard managed section - do not edit, changes are overwritten >>>
+  ...
+  # <<< HomeGuard managed section <<<
+  ```
+  Handle: no section yet (append), duplicated or orphaned markers (repair), CRLF vs LF, a missing trailing newline, and a UTF-8 BOM. Fixtures in `testdata/hosts/`.
+- [ ] `HostsFileWriter` (Service): write to a temp file in the same folder, then `File.Replace` for atomicity; only write when content actually differs. If the file is read-only or locked (some antivirus tools), retry with backoff and log.
+- [ ] Flush the DNS cache after each write (`DnsFlushResolverCache`, fallback `ipconfig /flushdns`).
+- [ ] `HostsGuardService`: `FileSystemWatcher` on `%windir%\System32\drivers\etc` + periodic check (default 60 s) that re-renders and re-applies when the managed section differs from the expected one.
+- [ ] On pause (M7): remove the section's entries (keep the markers) and restore them when the pause ends.
+- [ ] Watch for Microsoft Defender flagging the `hosts` file (it reacts to redirects of some well-known domains). Note any domains that trigger it.
+
+**Exit criteria**
+
+- [ ] Unit tests: merging is idempotent, user content outside the markers survives, all edge cases above.
+- [ ] In the VM: after a policy save, `Resolve-DnsName example.com` (and `nslookup`, which skips the hosts file, for comparison) shows the block; `ping www.example.com` resolves to `0.0.0.0`.
+- [ ] As `hgadmin`, deleting a line inside the section → restored within the check interval.
+
+---
+
+### M6: Web blocking, browser DoH policies (≈1 day)
+
+**Goal:** browsers cannot bypass the `hosts` file with their own encrypted DNS.
+
+**Tasks**
+
+- [ ] `BrowserPolicyService` writes and re-asserts (on start and every check interval) these machine-wide policies:
+
+  | Browser | Location | Value |
+  |---|---|---|
+  | Chrome | `HKLM\SOFTWARE\Policies\Google\Chrome` | `DnsOverHttpsMode` (REG_SZ) = `off` |
+  | Edge | `HKLM\SOFTWARE\Policies\Microsoft\Edge` | `DnsOverHttpsMode` (REG_SZ) = `off` |
+  | Firefox | `HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS` | `Enabled` (DWORD) = `0`, `Locked` (DWORD) = `1` |
+
+  Firefox reads registry policies on Windows, which survives Firefox updates better than a `policies.json` in the install folder. Keep `policies.json` as the fallback if testing shows otherwise.
+- [ ] Record prior values in `state.json` before overwriting, so the uninstaller can restore them.
+- [ ] *Nice to have:* the same `DnsOverHttpsMode` policy for Brave (`HKLM\SOFTWARE\Policies\BraveSoftware\Brave`), since it is Chromium-based and might be installed later.
+- [ ] Document a re-verification step after major browser updates (risk listed in the overview).
+
+**Exit criteria (in the VM, as `kid`)**
+
+- [ ] `chrome://policy`, `edge://policy` and `about:policies` show the DoH policy as active and enforced.
+- [ ] The secure DNS toggle in each browser's settings is greyed out / "managed by your organization".
+- [ ] A blocked domain fails to load in all three browsers (close and reopen the browser first; browsers keep their own short-lived DNS caches and open connections).
+
+---
+
+### M7: Admin CLI and service control channel (≈2 days)
+
+**Goal:** `homeguard.exe` lets the admin inspect and control the service.
+
+**Tasks**
+
+- [ ] Control channel: a named pipe `\\.\pipe\HomeGuard.Control` created by the service with a `PipeSecurity` granting access to SYSTEM and Administrators only. Because UAC filters the admin group out of non-elevated tokens, the CLI must run from an **elevated** prompt; the standard user cannot connect at all. Small JSON request/response messages.
+- [ ] Commands:
+
+  | Command | Behaviour |
+  |---|---|
+  | `homeguard status` | Service state, policy version and load time, last error, pause state, counts of app rules and blocked hostnames, last N blocks |
+  | `homeguard reload` | Force re-read of `policy.json`; prints success or validation errors |
+  | `homeguard pause <minutes>` | Break-glass: suspend app and web enforcement until a deadline (max e.g. 240 min). Stored as `pausedUntilUtc` in `state.json`, so it survives a service restart and ends on its own. `homeguard pause 0` resumes. |
+  | `homeguard validate-policy [path]` | Validate a file **without** the service (runs Core locally). Use before saving edits. |
+  | `homeguard inspect <exe-path>` | *Addition to the overview's list:* prints original filename, SHA-256, publisher and package family name, ready to paste into a rule. Answers decision D1 quickly. |
+
+- [ ] Exit codes: 0 success, 1 validation failure, 2 service unreachable, 3 access denied.
+- [ ] Copy `homeguard.exe` into `%ProgramFiles%\HomeGuard\` and add that folder to the machine `PATH` in the installer.
+
+**Exit criteria**
+
+- [ ] All commands work from an elevated prompt as `hgadmin` in the VM.
+- [ ] As `kid` (or non-elevated `hgadmin`), `status`/`pause`/`reload` fail with "access denied".
+- [ ] `pause 2` lets a blocked app run and a blocked site load; both are blocked again ~2 minutes later without any action, including across a service restart in between.
+
+---
+
+### M8: Production installer and uninstaller (≈1–2 days)
+
+**Goal:** a repeatable, admin-only install for the real laptop.
+
+**Tasks**
+
+- [ ] `installer/Install-HomeGuard.ps1 -ChildAccount <name> [-PolicyPath <file>]`:
+  - [ ] `#Requires -RunAsAdministrator`; abort otherwise.
+  - [ ] **Refuse to continue if `-ChildAccount` is a member of Administrators** (risk table in the overview). Also warn if the current user is the child account.
+  - [ ] Validate the initial policy with `homeguard validate-policy` before installing anything.
+  - [ ] Install binaries, data folder ACLs, initial policy, Event Log source, service with recovery actions, `PATH` entry (reusing the M2 dev scripts' logic).
+  - [ ] Start the service and wait until `homeguard status` reports the policy loaded.
+  - [ ] Print a post-install checklist (the manual hardening from overview section 3.3: BIOS/UEFI password, USB boot off, BitLocker/device encryption).
+  - [ ] Idempotent: running it again upgrades in place (stop service → replace binaries → start).
+- [ ] `installer/Uninstall-HomeGuard.ps1`: stop and delete the service; remove the hosts section and flush DNS; restore browser policy values from `state.json`; remove the `PATH` entry; keep `%ProgramData%\HomeGuard\` unless `-RemoveData` is given.
+- [ ] A short `docs/install.md` with the exact commands.
+
+**Exit criteria**
+
+- [ ] From `baseline-clean`: install → verify → uninstall leaves no service, no hosts section, no HomeGuard browser policies.
+- [ ] The installer refuses to run non-elevated, and refuses when the child account is an admin.
+- [ ] Re-running the installer on an installed system upgrades without losing the policy.
+
+---
+
+### M9: Acceptance testing in the VM, then deployment (≈1–2 days)
+
+**Goal:** prove every "Done when" criterion of phase 1, then install on the real laptop.
+
+**Acceptance matrix** (run from `baseline-clean`, logged in as `kid` unless stated)
+
+| Overview "Done when" criterion | Test procedure | Pass |
+|---|---|---|
+| A blocked app is closed within about a second, even after renaming the exe | Launch each D1 app, then a renamed copy; compare launch and kill timestamps in the log | [ ] |
+| A blocked domain fails in Chrome, Edge and Firefox, DoH confirmed disabled | Load each D1 domain (+ `www.` and listed subdomains) in each browser; check the policy pages | [ ] |
+| Rules persist across reboots and apply with no network | Disconnect the VM's network adapter, reboot, repeat both tests above | [ ] |
+| The standard account cannot stop the service, edit the policy or edit `hosts` | As `kid`: `sc stop HomeGuard`, open `%ProgramData%\HomeGuard\policy.json`, save `hosts` in Notepad; all denied | [ ] |
+| A malformed policy is rejected and the previous one kept | As `hgadmin`, save a broken `policy.json`; `homeguard status` shows the error and the old version, blocking continues | [ ] |
+| *Added:* admin is never locked out | As `hgadmin` elevated, run a blocked app and `homeguard pause 5` | [ ] |
+| *Added:* clean uninstall | Run the uninstaller, verify nothing remains | [ ] |
+
+**Deployment tasks**
+
+- [ ] Do the manual hardening on the real laptop first (overview section 3.3): create the admin account, switch the child to Standard user, BIOS/UEFI password, disable USB boot, enable device encryption.
+- [ ] Install with the production installer and the D1 policy.
+- [ ] Re-run the acceptance matrix on the laptop (short form: one app, one domain per browser, one reboot).
+- [ ] Watch the logs for a week for false positives and unexpected blocks; tune rules.
+
+**Exit criteria**
+
+- [ ] All rows in the acceptance matrix pass in the VM and the short form passes on the laptop.
+- [ ] Phase 1 is complete; update the overview's phase 1 checklist.
+
+---
+
+### M10 *(optional)*: Helper app with "blocked" toasts (≈1–2 days)
+
+**Goal:** the child sees *why* an app closed, instead of it silently disappearing.
+
+**Tasks**
+
+- [ ] `HomeGuard.Helper`: a small WinForms (or WPF) tray app with no window, started for every user via `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`.
+- [ ] A second, **read-only notification** named pipe from the service that any interactive user can connect to; the service publishes "app X blocked" / "site X blocked" messages to the session they happened in.
+- [ ] Show Windows toast notifications (`Microsoft.Toolkit.Uwp.Notifications` / Windows App SDK notifications, or a simple tray balloon to start).
+- [ ] The helper is not security-critical: if it is killed, enforcement is unaffected (verify).
+
+**Exit criteria**
+
+- [ ] As `kid`, launching a blocked app shows a toast naming the rule label; killing the helper does not affect blocking.
+
+---
+
+## 4. Working practices for the MVP
+
+- **Commit per task, tag per milestone** (`mvp-m0`, `mvp-m1`, ...), and update the progress tracker in the same commit that finishes a milestone.
+- **Test levels:** Core unit tests run on every build on the host. Tests tagged `[Trait("Category", "Integration")]` need admin or real Windows state and run only in the VM.
+- **VM dev loop:** `Publish.ps1` on the host → shared folder → `Install-Dev.ps1` in the VM as `hgadmin` → test as `kid` → revert to `baseline-clean` when the machine gets messy.
+- **Safety while developing:** in the VM, `hgadmin` can always stop the service (`Stop-Service HomeGuard`) before the CLI exists; on the host, only ever run with `DryRun=true`.
+- **Keep phase 2 in mind, but don't build it:** raw-byte policy loading (M1), shared `testdata/` fixtures (M1) and a structured status object (M7) are the only phase-2-ready choices needed now. Signing, sync, heartbeat and the hub are explicitly deferred.
+
+## 5. Phase 1 risks specific to the build
+
+| Risk | Mitigation in this plan |
+|---|---|
+| A bad rule kills something critical | Protected-process list (M3), admin exemption (D2), validator rejects such rules (M1), `pause` (M7), VM snapshots |
+| WMI events are dropped or the watcher dies | Periodic sweep and automatic watcher reconnection (M4) |
+| Hashing / signature checks slow down every process start | Only computed when a rule needs them, cached by file identity (M3) |
+| `hosts` edits corrupt user content or the file is locked | Pure merger with fixtures, atomic replace, retry with backoff (M5) |
+| Browsers keep cached DNS or open connections after a block | Documented in test procedures; accepted for the MVP |
+| Defender reacts to `hosts` changes | Noted during M5 testing; affected domains recorded |
+| Service accidentally run for real on the dev machine | `DryRun` setting and the "VM only" rule (section 1.1) |

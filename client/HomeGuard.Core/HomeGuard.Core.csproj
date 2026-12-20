@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Policy model, loading, validation, rule matching and hosts rendering. Pure logic, no side effects. -->
+  <PropertyGroup>
+    <RootNamespace>HomeGuard.Core</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="HomeGuard.Core.Tests" />
+  </ItemGroup>
+
+</Project>

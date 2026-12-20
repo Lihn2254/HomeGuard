@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Pure unit tests for HomeGuard.Core. Safe to run anywhere. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Shouldly" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\client\HomeGuard.Core\HomeGuard.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Shared fixtures (schema and testdata) are copied next to the test binaries. -->
+  <ItemGroup>
+    <None Include="..\..\schema\**\*" LinkBase="schema" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\testdata\**\*" LinkBase="testdata" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

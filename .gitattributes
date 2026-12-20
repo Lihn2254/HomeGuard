@@ -1,0 +1,28 @@
+# Normalise line endings in the repository; check out with native endings.
+* text=auto
+
+# Source and config files
+*.cs        text diff=csharp
+*.csproj    text
+*.slnx      text
+*.props     text
+*.targets   text
+*.json      text
+*.md        text
+*.yml       text
+*.yaml      text
+*.editorconfig text
+
+# PowerShell scripts: keep CRLF so Windows PowerShell 5.1 and signing behave
+*.ps1       text eol=crlf
+*.psm1      text eol=crlf
+*.psd1      text eol=crlf
+
+# Hosts-file test fixtures must keep their exact bytes (line endings, BOM)
+testdata/hosts/** -text
+
+# Binary files
+*.png       binary
+*.ico       binary
+*.pfx       binary
+*.snk       binary
