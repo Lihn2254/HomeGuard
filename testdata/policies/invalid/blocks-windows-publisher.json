@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "policyVersion": 1,
+  "updatedAtUtc": "2026-12-19T10:00:00Z",
+  "apps": {
+    "blocked": [
+      { "label": "Example Game", "match": { "publisher": "Example Games Ltd" } },
+      { "label": "Everything from Windows", "match": { "publisher": "microsoft windows" } }
+    ]
+  },
+  "web": { "blockedDomains": [] }
+}

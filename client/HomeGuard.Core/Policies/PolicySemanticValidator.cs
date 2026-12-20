@@ -20,13 +20,32 @@ internal static class PolicySemanticValidator
     {
         for (var i = 0; i < policy.Apps.Blocked.Count; i++)
         {
-            var fileName = policy.Apps.Blocked[i].Match.OriginalFileName;
-            if (fileName is not null && ProtectedProcesses.IsProtectedFileName(fileName))
+            var match = policy.Apps.Blocked[i].Match;
+            var path = $"/apps/blocked/{i}/match";
+
+            if (match.OriginalFileName is { } fileName && ProtectedProcesses.IsProtectedFileName(fileName))
             {
                 errors.Add(new PolicyError(
                     PolicyErrorKind.Semantic,
-                    $"/apps/blocked/{i}/match/originalFileName",
+                    $"{path}/originalFileName",
                     $"'{fileName}' is a protected Windows or HomeGuard process and cannot be blocked."));
+            }
+
+            if (match.Publisher is { } publisher && ProtectedProcesses.IsProtectedPublisher(publisher))
+            {
+                errors.Add(new PolicyError(
+                    PolicyErrorKind.Semantic,
+                    $"{path}/publisher",
+                    $"'{publisher}' signs Windows itself; a rule on it would block large parts of the system."));
+            }
+
+            if (match.PackageFamilyName is { } packageFamilyName
+                && ProtectedProcesses.IsProtectedPackageFamilyName(packageFamilyName))
+            {
+                errors.Add(new PolicyError(
+                    PolicyErrorKind.Semantic,
+                    $"{path}/packageFamilyName",
+                    $"'{packageFamilyName}' is part of the Windows shell and cannot be blocked."));
             }
         }
     }

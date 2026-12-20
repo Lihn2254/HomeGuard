@@ -24,6 +24,8 @@
   "original-filename-with-path.json": { "kind": "schema", "path": "/apps/blocked/0/match/originalFileName" },
   "bad-package-family-name.json": { "kind": "schema", "path": "/apps/blocked/0/match/packageFamilyName" },
   "blocks-protected-process.json": { "kind": "semantic", "path": "/apps/blocked/0/match/originalFileName" },
+  "blocks-windows-publisher.json": { "kind": "semantic", "path": "/apps/blocked/1/match/publisher" },
+  "blocks-shell-package.json": { "kind": "semantic", "path": "/apps/blocked/0/match/packageFamilyName" },
   "domain-with-scheme.json": { "kind": "schema", "path": "/web/blockedDomains/0/domain" },
   "domain-with-path.json": { "kind": "schema", "path": "/web/blockedDomains/0/domain" },
   "domain-with-port.json": { "kind": "schema", "path": "/web/blockedDomains/0/domain" },

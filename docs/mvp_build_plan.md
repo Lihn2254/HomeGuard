@@ -15,7 +15,7 @@ Update the status column as work moves along. The first milestone that is not **
 | M0 | Development environment and repository scaffolding | Done | — |
 | M1 | Policy contract: schema, models, loading, last-known-good | Done | M0 |
 | M2 | Service skeleton: hosting, logging, config, policy watcher, dev install scripts | Done | M1 |
-| M3 | App blocking: rule matching engine (pure logic) | Not started | M1 |
+| M3 | App blocking: rule matching engine (pure logic) | Done | M1 |
 | M4 | App blocking: process monitoring and termination | Not started | M2, M3 |
 | M5 | Web blocking: managed `hosts` section, DNS flush, tamper re-apply | Not started | M2 |
 | M6 | Web blocking: browser DoH policies | Not started | M5 |
@@ -26,7 +26,7 @@ Update the status column as work moves along. The first milestone that is not **
 
 Status values: **Not started**, **In progress**, **Blocked**, **Done**. A milestone is Done only when all of its exit criteria are checked.
 
-**Next step:** M3.
+**Next step:** M4.
 
 ---
 
@@ -255,16 +255,21 @@ Each milestone lists its goal, tasks, deliverables and exit criteria. Estimates 
 
 **Tasks**
 
-- [ ] `ProcessFacts` record: `Pid`, `ImagePath`, `OriginalFileName?`, `Sha256?` (lazy), `Publisher?` (lazy), `PackageFamilyName?`, `SessionId`, `IsElevated`, `IsAdminMember`.
-- [ ] `AppRuleMatcher`: a rule matches when **all of its non-null fields** match; a process is blocked when **any** rule matches (overview section 3.4). Comparisons case-insensitive; publisher compared on the signer's subject CN. Decision D3 for missing version info.
-- [ ] Lazy, cached fact gathering: only hash or check signatures if some rule actually uses `sha256` or `publisher`. Cache by `(path, file size, last write time)` so repeated launches are cheap.
-- [ ] `ProtectedProcesses`: a hard-coded safety list that is never killed regardless of policy: `System`, `smss.exe`, `csrss.exe`, `wininit.exe`, `winlogon.exe`, `services.exe`, `lsass.exe`, `svchost.exe`, `dwm.exe`, `explorer.exe`, `fontdrvhost.exe`, `sihost.exe`, `ctfmon.exe`, `LogonUI.exe`, `userinit.exe`, `taskhostw.exe`, `RuntimeBroker.exe`, `SearchHost.exe`, `StartMenuExperienceHost.exe`, `ShellExperienceHost.exe`, `MsMpEng.exe`, plus HomeGuard's own executables. Match on full path under `%windir%` where possible, so a renamed game called `explorer.exe` in the Downloads folder is *not* protected.
-- [ ] `EnforcementScope`: implements decision D2 (skip session 0, skip elevated or admin-owned processes).
-- [ ] The validator from M1 rejects rules that would match a protected process.
+- [x] `ProcessFacts` record: `Pid`, `ImagePath`, `OriginalFileName?`, `Sha256?` (lazy), `Publisher?` (lazy), `PackageFamilyName?`, `SessionId`, `IsElevated`, `IsAdminMember`.
+  - *As built:* the file facts (original filename, hash, publisher) are not fields of `ProcessFacts`; they come from `IExecutableInspector` on demand, so they can be cached per file rather than per process.
+- [x] `AppRuleMatcher`: a rule matches when **all of its non-null fields** match; a process is blocked when **any** rule matches (overview section 3.4). Comparisons case-insensitive; publisher compared on the signer's subject CN. Decision D3 for missing version info.
+  - *As built:* fields are compared cheapest first (package family name, original filename, publisher, hash), so a file is only hashed when everything else in the rule already matched. A trailing `.mui` in the version info is ignored (Windows binaries report e.g. `NOTEPAD.EXE.MUI`). The publisher is the CN of the embedded Authenticode signer, read but not verified: a tampered copy of a blocked app still reports its signer. Catalog-signed files (most of Windows) report no publisher.
+- [x] Lazy, cached fact gathering: only hash or check signatures if some rule actually uses `sha256` or `publisher`. Cache by `(path, file size, last write time)` so repeated launches are cheap.
+- [x] `ProtectedProcesses`: a hard-coded safety list that is never killed regardless of policy: `System`, `smss.exe`, `csrss.exe`, `wininit.exe`, `winlogon.exe`, `services.exe`, `lsass.exe`, `svchost.exe`, `dwm.exe`, `explorer.exe`, `fontdrvhost.exe`, `sihost.exe`, `ctfmon.exe`, `LogonUI.exe`, `userinit.exe`, `taskhostw.exe`, `RuntimeBroker.exe`, `SearchHost.exe`, `StartMenuExperienceHost.exe`, `ShellExperienceHost.exe`, `MsMpEng.exe`, plus HomeGuard's own executables. Match on full path under `%windir%` where possible, so a renamed game called `explorer.exe` in the Downloads folder is *not* protected.
+  - *As built:* `ProtectedProcessGuard` checks each name against its expected folder: `%windir%` for Windows processes, the Defender folders for `MsMpEng.exe`, `MpDefenderCoreService.exe` and `NisSrv.exe`, and the install folder for HomeGuard. PIDs 0 and 4, processes without a usable image path, and the Windows shell packages (Start, Search, lock screen, sign-in) are always protected.
+- [x] `EnforcementScope`: implements decision D2 (skip session 0, skip elevated or admin-owned processes).
+- [x] The validator from M1 rejects rules that would match a protected process.
+  - *As built:* it also rejects the publishers `Microsoft Windows` and `Microsoft Windows Publisher` and the protected shell package family names (fixtures `blocks-windows-publisher.json`, `blocks-shell-package.json`).
+- [x] *As built:* `AppBlockEvaluator` combines the three: protected → exempt; session 0 → exempt without reading the file; otherwise match the rules, and report `Block`, or `Exempt` with the matching rule for elevated and admin processes so M4 can log that a rule was deliberately not applied.
 
 **Exit criteria**
 
-- [ ] Unit tests cover: each match field alone, combined fields (all must match), renamed exe still matched by original filename, protected process never blocked, admin/elevated process exempt, missing version info fallback.
+- [x] Unit tests cover: each match field alone, combined fields (all must match), renamed exe still matched by original filename, protected process never blocked, admin/elevated process exempt, missing version info fallback.
 
 ---
 
