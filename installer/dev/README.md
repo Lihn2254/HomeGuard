@@ -33,7 +33,7 @@ Run after a fresh install from `baseline-clean`.
 
 | # | As | Do | Expect |
 |---|---|---|---|
-| 1 | hgadmin | `Get-Service HomeGuard | Select-Object Name, Status, StartType` | `Running`, `Automatic` |
+| 1 | hgadmin | `Get-Service HomeGuard \| Select-Object Name, Status, StartType` | `Running`, `Automatic` |
 | 2 | hgadmin | Restart the VM, then `Get-Service HomeGuard` | `Running` without anyone logging in first |
 | 3 | hgadmin | `Get-Process HomeGuard.Service` (note the Id), then `Stop-Process -Name HomeGuard.Service -Force` (or End task in Task Manager), wait ~10 s, `Get-Process HomeGuard.Service` | Running again with a **new** Id |
 | 4 | hgadmin | Elevated Notepad: open `C:\ProgramData\HomeGuard\policy.json`, change `policyVersion` to 13, save | Log: `Policy version 13 in force (source: PolicyFile; ...)` within a second or two |
