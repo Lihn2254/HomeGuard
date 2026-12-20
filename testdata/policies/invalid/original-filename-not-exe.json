@@ -1,0 +1,1 @@
+{ "schemaVersion": 1, "policyVersion": 1, "updatedAtUtc": "2026-12-19T10:00:00Z", "apps": { "blocked": [ { "label": "X", "match": { "originalFileName": "game.dll" } } ] }, "web": { "blockedDomains": [] } }

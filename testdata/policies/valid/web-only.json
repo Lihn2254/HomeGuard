@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1, "policyVersion": 1, "updatedAtUtc": "2026-12-19T10:00:00Z",
+  "apps": { "blocked": [] },
+  "web": {
+    "blockedDomains": [
+      { "domain": "example.com" },
+      { "domain": "example.org", "includeWww": false },
+      { "domain": "video.example.net", "includeWww": true, "subdomains": ["m", "api-v2", "cdn1"] },
+      { "domain": "xn--bcher-kva.example" }
+    ]
+  }
+}

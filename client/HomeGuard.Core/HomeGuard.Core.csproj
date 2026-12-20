@@ -6,6 +6,15 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="JsonSchema.Net" />
+  </ItemGroup>
+
+  <!-- The shared contract is compiled into the assembly so the service never depends on a file it could lose. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\schema\policy.schema.json" LogicalName="HomeGuard.Core.policy.schema.json" Link="Policies\policy.schema.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="HomeGuard.Core.Tests" />
   </ItemGroup>
 

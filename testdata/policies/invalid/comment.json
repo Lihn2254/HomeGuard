@@ -1,0 +1,2 @@
+{ // a comment
+ "schemaVersion": 1, "policyVersion": 1, "updatedAtUtc": "2026-12-19T10:00:00Z", "apps": { "blocked": [] }, "web": { "blockedDomains": [] } }

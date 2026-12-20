@@ -13,7 +13,7 @@ Update the status column as work moves along. The first milestone that is not **
 | # | Milestone | Status | Depends on |
 |---|---|---|---|
 | M0 | Development environment and repository scaffolding | Done | — |
-| M1 | Policy contract: schema, models, loading, last-known-good | Not started | M0 |
+| M1 | Policy contract: schema, models, loading, last-known-good | Done | M0 |
 | M2 | Service skeleton: hosting, logging, config, policy watcher, dev install scripts | Not started | M1 |
 | M3 | App blocking: rule matching engine (pure logic) | Not started | M1 |
 | M4 | App blocking: process monitoring and termination | Not started | M2, M3 |
@@ -26,7 +26,7 @@ Update the status column as work moves along. The first milestone that is not **
 
 Status values: **Not started**, **In progress**, **Blocked**, **Done**. A milestone is Done only when all of its exit criteria are checked.
 
-**Next step:** M1.
+**Next step:** M2.
 
 ---
 
@@ -73,7 +73,7 @@ Managed centrally in `Directory.Packages.props` at the repository root so versio
 | `Serilog.Extensions.Hosting`, `Serilog.Settings.Configuration` | Service, CLI | Logging pipeline configured from `appsettings.json` |
 | `Serilog.Sinks.File` | Service | Rolling log files |
 | `Serilog.Sinks.EventLog` | Service | Warnings and errors to the Windows Event Log |
-| `JsonSchema.Net` (json-everything) | Core | JSON Schema validation (draft 2020-12) on top of `System.Text.Json`. Check its licence terms before adopting; `NJsonSchema` is the fallback. |
+| `JsonSchema.Net` (json-everything) | Core | JSON Schema validation (draft 2020-12) on top of `System.Text.Json`. Source is MIT; the bundled maintenance-fee EULA only applies to revenue-generating users with ≥ US$10,000 annual revenue, so this personal project is exempt (checked in M1). |
 | `System.CommandLine` (2.x) | CLI | Argument parsing for `homeguard` commands |
 | `xunit.v3`, `xunit.runner.visualstudio`, `Microsoft.NET.Test.Sdk` | Tests | Test framework |
 | `Shouldly` *(optional)* | Tests | Readable assertions (avoid FluentAssertions v8+, which is commercially licensed) |
@@ -190,23 +190,28 @@ Each milestone lists its goal, tasks, deliverables and exit criteria. Estimates 
 
 **Tasks**
 
-- [ ] Write `schema/policy.schema.json` (draft 2020-12) from overview section 3.4:
+- [x] Write `schema/policy.schema.json` (draft 2020-12) from overview section 3.4:
   - `schemaVersion`: `const: 1`. `policyVersion`: integer ≥ 1. `updatedAtUtc`: `date-time` string.
   - `apps.blocked[]`: `label` (required, non-empty) and `match` with the four optional fields; **at least one** match field must be non-null (enforce with `anyOf` / `minProperties`).
   - `sha256`: `^[A-Fa-f0-9]{64}$`. `originalFileName`: ends in `.exe`. `packageFamilyName`: `^[^_]+_[a-z0-9]{13}$`.
   - `web.blockedDomains[]`: `domain` as a lower-case hostname pattern (no scheme, path, port or wildcard), `includeWww` boolean, `subdomains` array of single DNS labels.
   - `screenTime`: `null` only in schema v1 (reserved for phase 3).
   - `additionalProperties: false` everywhere, so typos are errors instead of silently ignored rules.
-- [ ] Add fixtures in `testdata/policies/valid/` (minimal, full example from the overview, apps-only, web-only, empty lists) and `invalid/` (one defect per file: bad JSON, wrong `schemaVersion`, empty match, bad hash, domain with `https://`, unknown property, etc.). *Phase-2 ready:* the hub's Vitest suite will reuse these same files.
-- [ ] Hand-write C# records in `HomeGuard.Core/Policy/` (`Policy`, `AppRule`, `AppMatch`, `DomainRule`) with `System.Text.Json` source generation. Generating them from the schema is optional; a test that round-trips every valid fixture keeps them in step.
-- [ ] `PolicyLoader`: read bytes → validate against the schema (embedded resource) → deserialize → semantic checks the schema cannot express (duplicate domains, a rule that would match a protected process name) → return `Result<Policy, PolicyError[]>`. *Phase-2 ready:* it takes raw bytes, so signature verification can later be inserted before parsing.
-- [ ] `PolicyStore`: holds the current policy; on a successful load, atomically writes `policy.lkg.json` (temp file + `File.Replace`); on failure, keeps the current policy and records the error. Implements decision D4.
-- [ ] Normalisation helpers: domains lower-cased and IDN-converted to punycode, filenames compared case-insensitively.
+  - *As built:* `updatedAtUtc` must end in `Z`; `includeWww` (default `true`) and `subdomains` (default `[]`) may be omitted; `screenTime` may be omitted; size caps on every array.
+- [x] Add fixtures in `testdata/policies/valid/` (minimal, full example from the overview, apps-only, web-only, empty lists) and `invalid/` (one defect per file: bad JSON, wrong `schemaVersion`, empty match, bad hash, domain with `https://`, unknown property, etc.). *Phase-2 ready:* the hub's Vitest suite will reuse these same files.
+  - *As built:* 5 valid and 35 invalid fixtures. `testdata/policies/invalid-expectations.json` records, for each invalid file, the stage that must reject it (`parse`, `schema` or `semantic`) and the JSON Pointer of the bad value, so both test suites check the *reason*, not just the rejection.
+- [x] Hand-write C# records in `HomeGuard.Core/Policies/` (`Policy`, `AppRule`, `AppMatch`, `DomainRule`) with `System.Text.Json` source generation. Generating them from the schema is optional; a test that round-trips every valid fixture keeps them in step.
+  - *As built:* unknown JSON members are disallowed on deserialization, so a schema property missing from the model fails the tests. Optional `DomainRule` members are constructor parameters, because System.Text.Json sets a missing init-only property to `default` (an omitted `includeWww` would have become `false`).
+- [x] `PolicyLoader`: read bytes → validate against the schema (embedded resource) → deserialize → semantic checks the schema cannot express (duplicate domains, a rule that would match a protected process name) → return `Result<Policy, PolicyError[]>`. *Phase-2 ready:* it takes raw bytes, so signature verification can later be inserted before parsing.
+  - *As built:* also rejects invalid UTF-8, duplicate JSON properties, comments and trailing commas, and inputs over 1 MiB. Schema errors are rewritten into plain-language messages. The protected-process name list (`Core/Safety/ProtectedProcesses.cs`) was created here for validation; M3 adds the runtime path check.
+- [x] `PolicyStore`: holds the current policy; on a successful load, atomically writes `policy.lkg.json` (temp file + `File.Replace`); on failure, keeps the current policy and records the error. Implements decision D4.
+- [x] Normalisation helpers: domains lower-cased and IDN-converted to punycode, filenames compared case-insensitively.
+  - *As built:* policies must already hold canonical domains (the schema rejects `Example.com` rather than guessing); `DomainNames.TryNormalize` converts user input for tools such as the CLI.
 
 **Exit criteria**
 
-- [ ] Every file in `testdata/policies/valid/` loads; every file in `invalid/` is rejected with a readable error naming the field.
-- [ ] Unit tests prove a bad file after a good one leaves the good one active and the LKG file unchanged.
+- [x] Every file in `testdata/policies/valid/` loads; every file in `invalid/` is rejected with a readable error naming the field.
+- [x] Unit tests prove a bad file after a good one leaves the good one active and the LKG file unchanged.
 
 ---
 

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1, "policyVersion": 1, "updatedAtUtc": "2026-12-19T10:00:00Z",
+  "apps": {
+    "blocked": [
+      { "label": "Game by file name", "match": { "originalFileName": "Game.EXE" } },
+      { "label": "Unsigned tool by hash", "match": { "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" } },
+      { "label": "Everything from one publisher", "match": { "publisher": "Example Games Ltd" } },
+      { "label": "Store app", "match": { "packageFamilyName": "ExampleCorp.ExampleGame_8wekyb3d8bbwe" } },
+      { "label": "File name and publisher", "match": { "originalFileName": "launcher.exe", "publisher": "Example Games Ltd", "sha256": null } }
+    ]
+  },
+  "web": { "blockedDomains": [] },
+  "screenTime": null
+}

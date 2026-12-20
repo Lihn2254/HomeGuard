@@ -1,0 +1,1 @@
+{ "schemaVersion": 1, "policyVersion": 9007199254740991, "updatedAtUtc": "2026-12-19T10:00:00.1234567Z", "apps": { "blocked": [] }, "web": { "blockedDomains": [] } }
