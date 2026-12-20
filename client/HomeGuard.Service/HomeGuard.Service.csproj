@@ -4,6 +4,10 @@
   <PropertyGroup>
     <RootNamespace>HomeGuard.Service</RootNamespace>
     <AssemblyName>HomeGuard.Service</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <!-- Publishing (installer/dev/Publish.ps1) produces one self-contained exe, so the laptop needs no .NET runtime. -->
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
 
   <ItemGroup>
@@ -12,12 +16,18 @@
     <PackageReference Include="System.Management" />
     <PackageReference Include="Serilog.Extensions.Hosting" />
     <PackageReference Include="Serilog.Settings.Configuration" />
+    <PackageReference Include="Serilog.Sinks.Console" />
     <PackageReference Include="Serilog.Sinks.File" />
     <PackageReference Include="Serilog.Sinks.EventLog" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\HomeGuard.Core\HomeGuard.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Development settings (dry run, local data folder) must never ship. -->
+  <ItemGroup>
+    <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
   </ItemGroup>
 
   <ItemGroup>

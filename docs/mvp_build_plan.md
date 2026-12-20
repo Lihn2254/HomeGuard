@@ -14,7 +14,7 @@ Update the status column as work moves along. The first milestone that is not **
 |---|---|---|---|
 | M0 | Development environment and repository scaffolding | Done | — |
 | M1 | Policy contract: schema, models, loading, last-known-good | Done | M0 |
-| M2 | Service skeleton: hosting, logging, config, policy watcher, dev install scripts | Not started | M1 |
+| M2 | Service skeleton: hosting, logging, config, policy watcher, dev install scripts | Done | M1 |
 | M3 | App blocking: rule matching engine (pure logic) | Not started | M1 |
 | M4 | App blocking: process monitoring and termination | Not started | M2, M3 |
 | M5 | Web blocking: managed `hosts` section, DNS flush, tamper re-apply | Not started | M2 |
@@ -26,7 +26,7 @@ Update the status column as work moves along. The first milestone that is not **
 
 Status values: **Not started**, **In progress**, **Blocked**, **Done**. A milestone is Done only when all of its exit criteria are checked.
 
-**Next step:** M2.
+**Next step:** M3.
 
 ---
 
@@ -71,6 +71,7 @@ Managed centrally in `Directory.Packages.props` at the repository root so versio
 | `Microsoft.Extensions.Hosting.WindowsServices` | Service | Run the worker as a Windows service (`UseWindowsService`) |
 | `System.Management` | Service | WMI `Win32_ProcessStartTrace` subscription |
 | `Serilog.Extensions.Hosting`, `Serilog.Settings.Configuration` | Service, CLI | Logging pipeline configured from `appsettings.json` |
+| `Serilog.Sinks.Console` | Service | Console output when run outside a service (dev runs) |
 | `Serilog.Sinks.File` | Service | Rolling log files |
 | `Serilog.Sinks.EventLog` | Service | Warnings and errors to the Windows Event Log |
 | `JsonSchema.Net` (json-everything) | Core | JSON Schema validation (draft 2020-12) on top of `System.Text.Json`. Source is MIT; the bundled maintenance-fee EULA only applies to revenue-generating users with ≥ US$10,000 annual revenue, so this personal project is exempt (checked in M1). |
@@ -221,25 +222,31 @@ Each milestone lists its goal, tasks, deliverables and exit criteria. Estimates 
 
 **Tasks**
 
-- [ ] `Program.cs`: generic host with `UseWindowsService(o => o.ServiceName = "HomeGuard")`, Serilog, DI registrations.
-- [ ] `appsettings.json` (service settings, **separate from the policy**): `DataDirectory`, `HostsFilePath` (overridable for tests), `DryRun` (default `false`), `ProcessSweepIntervalSeconds`, `HostsCheckIntervalSeconds`.
-- [ ] Logging: rolling daily files in `%ProgramData%\HomeGuard\logs\` (keep 14 days); `Warning`+ to the Event Log under source `HomeGuard` (the source is registered by the install script, since that needs admin).
-- [ ] `PolicyWatcherService` (`BackgroundService`): `FileSystemWatcher` on `policy.json` with ~500 ms debounce, plus a periodic re-read as a backstop in case events are missed. Raises a `PolicyChanged` event consumed by the enforcers built in M4–M6.
-- [ ] Start-up order: load policy (or LKG, per D4) **before** enforcers start, so there is no unprotected window after boot.
-- [ ] Unhandled-exception handling: log and let the process exit, so the service recovery settings restart it (better than limping on in a bad state).
-- [ ] Dev scripts in `installer/dev/`: `Publish.ps1` (`dotnet publish -c Release -r win-x64 --self-contained -p:PublishSingleFile=true`, no trimming), `Install-Dev.ps1`, `Uninstall-Dev.ps1`. Install-Dev:
+- [x] `Program.cs`: generic host with `UseWindowsService(o => o.ServiceName = "HomeGuard")`, Serilog, DI registrations.
+- [x] `appsettings.json` (service settings, **separate from the policy**): `DataDirectory`, `HostsFilePath` (overridable for tests), `DryRun` (default `false`), `ProcessSweepIntervalSeconds`, `HostsCheckIntervalSeconds`.
+  - *As built:* also `AllowConsoleEnforcement`, policy debounce and re-check intervals and log retention, all range-checked at start-up. Outside a Windows service, `DryRun` is **forced on** unless `AllowConsoleEnforcement` is true, so the exe can't enforce on the development machine by accident. `appsettings.Development.json` (used by `dotnet run`) points at `%LOCALAPPDATA%\HomeGuard-dev` and is never published.
+- [x] Logging: rolling daily files in `%ProgramData%\HomeGuard\logs\` (keep 14 days); `Warning`+ to the Event Log under source `HomeGuard` (the source is registered by the install script, since that needs admin).
+  - *As built:* a bootstrap logger records start-up failures before the host exists; console output when not running as a service.
+- [x] `PolicyWatcherService` (`BackgroundService`): `FileSystemWatcher` on `policy.json` with ~500 ms debounce, plus a periodic re-read as a backstop in case events are missed. Raises a `PolicyChanged` event consumed by the enforcers built in M4–M6.
+  - *As built:* watches the folder so save-by-rename is caught; recreates the watcher after an error; the same rejection is logged once, not on every re-read. `PolicyChanged` lives on `PolicyStore` (M1).
+- [x] Start-up order: load policy (or LKG, per D4) **before** enforcers start, so there is no unprotected window after boot.
+  - *As built:* the load happens in `PolicyWatcherService.StartAsync`, and it is registered first. Enforcers must be registered after it.
+- [x] Unhandled-exception handling: log and let the process exit, so the service recovery settings restart it (better than limping on in a bad state).
+  - *As built:* enforcement loops derive from `CriticalBackgroundService`, which logs a critical error, sets exit code 1 and stops the host. `sc.exe failureflag HomeGuard 1` makes Windows apply the recovery actions to non-zero exits too, not only to crashes.
+- [x] The service re-applies the data folder ACL at every start (SYSTEM + Administrators only, owner Administrators), because `%ProgramData%` lets standard users create files.
+- [x] Dev scripts in `installer/dev/`: `Publish.ps1` (`dotnet publish -c Release -r win-x64 --self-contained -p:PublishSingleFile=true`, no trimming), `Install-Dev.ps1`, `Uninstall-Dev.ps1`. Install-Dev:
   - copies binaries to `%ProgramFiles%\HomeGuard\`
   - creates `%ProgramData%\HomeGuard\` with a protected ACL (inheritance off; SYSTEM and Administrators full control only)
   - `New-Service -Name HomeGuard -StartupType Automatic -BinaryPathName ...`
   - `sc.exe failure HomeGuard reset= 86400 actions= restart/5000/restart/5000/restart/60000`
   - registers the Event Log source
+  - *As built:* also resets ownership and ACLs of anything already in the data folder, sets the service's own permissions so only SYSTEM and Administrators can stop or reconfigure it (`sc.exe sdset`), asks for confirmation that it is running in the VM, and works in Windows PowerShell 5.1. Usage and the VM checklist are in `installer/dev/README.md`.
 
-**Exit criteria**
+**Exit criteria** (run the checklist in `installer/dev/README.md` in the VM)
 
-- [ ] In the VM: the service installs, starts, survives a reboot, and is restarted within ~5 s after being killed from Task Manager as `hgadmin`.
-- [ ] Editing `policy.json` produces a "policy reloaded, version N" log line; a broken edit produces an error log line and the previous version stays active.
-- [ ] Logged in as `kid`: `sc stop HomeGuard` is denied, and `%ProgramData%\HomeGuard\` cannot be opened.
-
+- [x] In the VM: the service installs, starts, survives a reboot, and is restarted within ~5 s after being killed from Task Manager as `hgadmin`.
+- [x] Editing `policy.json` produces a "policy reloaded, version N" log line; a broken edit produces an error log line and the previous version stays active.
+- [x] Logged in as `kid`: `sc stop HomeGuard` is denied, and `%ProgramData%\HomeGuard\` cannot be opened.
 ---
 
 ### M3: App blocking, rule matching engine (≈1–2 days, can run in parallel with M2)
