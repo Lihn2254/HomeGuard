@@ -1,8 +1,12 @@
+using HomeGuard.Core.Apps;
 using HomeGuard.Core.Policies;
+using HomeGuard.Core.Safety;
+using HomeGuard.Service.Apps;
 using HomeGuard.Service.Configuration;
 using HomeGuard.Service.Hosting;
 using HomeGuard.Service.Policies;
 using HomeGuard.Service.Security;
+using HomeGuard.Service.State;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Options;
 using Serilog;
@@ -42,10 +46,20 @@ try
     builder.Services.AddSingleton(Options.Create(options));
     builder.Services.AddSingleton(TimeProvider.System);
     builder.Services.AddSingleton(new PolicyStore(options.DataDirectory));
+    builder.Services.AddSingleton<PauseState>();
+
+    // App blocker (M4).
+    builder.Services.AddSingleton(new ProtectedProcessGuard(ProtectedPaths.ForThisMachine(AppContext.BaseDirectory)));
+    builder.Services.AddSingleton<IExecutableInspector>(new CachingExecutableInspector(ExecutableInspector.Instance));
+    builder.Services.AddSingleton<AppBlockEvaluator>();
+    builder.Services.AddSingleton<IProcessSystem, WindowsProcessSystem>();
+    builder.Services.AddSingleton<IProcessStartSource, WmiProcessStartSource>();
+    builder.Services.AddSingleton<AppEnforcer>();
 
     // Order matters: hosted services start in registration order, and the policy must be loaded
     // before any enforcer (M4-M6) starts.
     builder.Services.AddHostedService<PolicyWatcherService>();
+    builder.Services.AddHostedService<AppBlockerService>();
 
     using var host = builder.Build();
 

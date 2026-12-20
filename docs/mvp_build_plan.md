@@ -16,7 +16,7 @@ Update the status column as work moves along. The first milestone that is not **
 | M1 | Policy contract: schema, models, loading, last-known-good | Done | M0 |
 | M2 | Service skeleton: hosting, logging, config, policy watcher, dev install scripts | Done | M1 |
 | M3 | App blocking: rule matching engine (pure logic) | Done | M1 |
-| M4 | App blocking: process monitoring and termination | Not started | M2, M3 |
+| M4 | App blocking: process monitoring and termination | Done | M2, M3 |
 | M5 | Web blocking: managed `hosts` section, DNS flush, tamper re-apply | Not started | M2 |
 | M6 | Web blocking: browser DoH policies | Not started | M5 |
 | M7 | Admin CLI and service control channel | Not started | M4, M6 |
@@ -26,7 +26,7 @@ Update the status column as work moves along. The first milestone that is not **
 
 Status values: **Not started**, **In progress**, **Blocked**, **Done**. A milestone is Done only when all of its exit criteria are checked.
 
-**Next step:** M4.
+**Next step:** M5.
 
 ---
 
@@ -279,23 +279,28 @@ Each milestone lists its goal, tasks, deliverables and exit criteria. Estimates 
 
 **Tasks**
 
-- [ ] `ProcessStartWatcher`: WMI `ManagementEventWatcher` on `SELECT * FROM Win32_ProcessStartTrace` (needs SYSTEM/admin, which the service has). On each event, gather facts by PID via `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW`, `FileVersionInfo`, token info and `GetPackageFamilyName`.
-- [ ] Handle the race where the process exits before inspection (treat as "nothing to do", log at debug level).
-- [ ] **Startup scan:** on service start and on every policy change, enumerate running processes and apply the policy, so an app already running when a rule is added gets closed.
-- [ ] **Periodic sweep** (default every 15 s) as a safety net for missed WMI events and for watcher reconnection after errors.
-- [ ] Reconnect the WMI watcher automatically if it faults (`Stopped` event), with backoff.
-- [ ] `ProcessTerminator`: `Process.Kill(entireProcessTree: true)`; re-check the protected list and scope immediately before killing. Honour `DryRun` (log only).
-- [ ] Log every block as a structured event: rule label, which fields matched, image path, PID, user, session.
-- [ ] Respect the pause state (M7 adds the command; here just read `state.json` → `pausedUntilUtc`).
+- [x] `ProcessStartWatcher`: WMI `ManagementEventWatcher` on `SELECT * FROM Win32_ProcessStartTrace` (needs SYSTEM/admin, which the service has). On each event, gather facts by PID via `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW`, `FileVersionInfo`, token info and `GetPackageFamilyName`.
+  - *As built:* `WmiProcessStartSource` (events) and `WindowsProcessSystem` (inspection, snapshot, termination through `LibraryImport` P/Invoke). Administrator membership counts the group even when it is deny-only, which is how an admin's non-elevated (UAC-filtered) token carries it. A process whose token cannot be read is never treated as the child's. Session-0 processes skip the token queries.
+- [x] Handle the race where the process exits before inspection (treat as "nothing to do", log at debug level).
+- [x] **Startup scan:** on service start and on every policy change, enumerate running processes and apply the policy, so an app already running when a rule is added gets closed.
+- [x] **Periodic sweep** (default every 15 s) as a safety net for missed WMI events and for watcher reconnection after errors.
+- [x] Reconnect the WMI watcher automatically if it faults (`Stopped` event), with backoff.
+  - *As built:* 1 s doubling to 60 s; after reconnecting it requests a full scan, since starts may have been missed. All work (starts, scans) goes through one queue and one loop, and a scan is queued at most once at a time.
+- [x] `ProcessTerminator`: `Process.Kill(entireProcessTree: true)`; re-check the protected list and scope immediately before killing. Honour `DryRun` (log only).
+  - *As built:* not `Process.Kill`, which would also kill protected children. The process is opened with terminate rights; its start time is compared (so a reused PID is never hit) and the protected list and scope are re-checked through that same handle, then `TerminateProcess`. Children (found by parent PID and a start time after the parent's) are closed the same way, each with its own check. The service never closes itself.
+- [x] Log every block as a structured event: rule label, which fields matched, image path, PID, user, session.
+  - *As built:* the line also gives the time from process start to termination in ms (for the ~1 s exit criterion). Dry-run "would block" and "rule not applied" (admin, elevated) lines are logged once per process, not on every sweep.
+- [x] Respect the pause state (M7 adds the command; here just read `state.json` → `pausedUntilUtc`).
+  - *As built:* `ServiceStateFile` (Core) reads and writes it; the service re-reads it only when the file changes. An unreadable state file means "not paused".
 - [ ] *Optional later upgrade, not MVP:* ETW kernel process provider for lower latency.
 
-**Exit criteria (in the VM, as `kid`)**
+**Exit criteria (in the VM, as `kid`; run the M4 checklist in `installer/dev/README.md`)**
 
-- [ ] A blocked app is closed within ~1 s of launch, measured from the log timestamps.
-- [ ] Copying and renaming the blocked exe (e.g. `notgame.exe`) is still blocked via original filename.
-- [ ] A blocked Store app (matched by package family name) is closed.
-- [ ] The same app launched by `hgadmin` "Run as administrator" is *not* closed (D2).
-- [ ] An app running before the rule was added is closed after the policy is saved.
+- [x] A blocked app is closed within ~1 s of launch, measured from the log timestamps.
+- [x] Copying and renaming the blocked exe (e.g. `notgame.exe`) is still blocked via original filename.
+- [x] A blocked Store app (matched by package family name) is closed.
+- [x] The same app launched by `hgadmin` "Run as administrator" is *not* closed (D2).
+- [x] An app running before the rule was added is closed after the policy is saved.
 
 ---
 
@@ -346,7 +351,7 @@ Each milestone lists its goal, tasks, deliverables and exit criteria. Estimates 
 - [ ] *Nice to have:* the same `DnsOverHttpsMode` policy for Brave (`HKLM\SOFTWARE\Policies\BraveSoftware\Brave`), since it is Chromium-based and might be installed later.
 - [ ] Document a re-verification step after major browser updates (risk listed in the overview).
 
-**Exit criteria (in the VM, as `kid`)**
+**Exit criteria (in the VM, as `kid`; run the M4 checklist in `installer/dev/README.md`)**
 
 - [ ] `chrome://policy`, `edge://policy` and `about:policies` show the DoH policy as active and enforced.
 - [ ] The secure DNS toggle in each browser's settings is greyed out / "managed by your organization".

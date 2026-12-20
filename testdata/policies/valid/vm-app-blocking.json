@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "policyVersion": 20,
+  "updatedAtUtc": "2026-12-20T12:00:00Z",
+  "apps": {
+    "blocked": [
+      {
+        "label": "Character Map",
+        "match": {
+          "originalFileName": "charmap.exe",
+          "sha256": null,
+          "publisher": null,
+          "packageFamilyName": null
+        }
+      },
+      {
+        "label": "Calculator",
+        "match": {
+          "originalFileName": null,
+          "sha256": null,
+          "publisher": null,
+          "packageFamilyName": "Microsoft.WindowsCalculator_8wekyb3d8bbwe"
+        }
+      }
+    ]
+  },
+  "web": {
+    "blockedDomains": []
+  }
+}

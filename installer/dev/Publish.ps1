@@ -52,6 +52,7 @@ Get-ChildItem $serviceOutput | Where-Object { $_.Name -notin @('HomeGuard.Servic
 
 Copy-Item (Join-Path $PSScriptRoot 'Install-Dev.ps1'), (Join-Path $PSScriptRoot 'Uninstall-Dev.ps1') $OutputDirectory
 Copy-Item (Join-Path $repoRoot 'testdata\policies\valid\overview-example.json') (Join-Path $OutputDirectory 'sample-policy.json')
+Copy-Item (Join-Path $repoRoot 'testdata\policies\valid\vm-app-blocking.json') (Join-Path $OutputDirectory 'app-blocking-test-policy.json')
 
 if ($Zip) {
     $zipPath = Join-Path (Split-Path $OutputDirectory -Parent) 'HomeGuard-dev.zip'
