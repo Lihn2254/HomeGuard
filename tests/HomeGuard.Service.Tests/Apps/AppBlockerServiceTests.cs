@@ -1,6 +1,7 @@
 using HomeGuard.Core.Apps;
 using HomeGuard.Core.Policies;
 using HomeGuard.Core.Safety;
+using HomeGuard.Core.State;
 using HomeGuard.Service.Apps;
 using HomeGuard.Service.Configuration;
 using HomeGuard.Service.State;
@@ -20,6 +21,7 @@ public sealed class AppBlockerServiceTests : IAsyncLifetime
     private readonly FakeExecutableInspector _inspector = new();
     private readonly FakeProcessStartSource _starts = new();
     private readonly PolicyStore _store;
+    private readonly PauseState _pause;
     private readonly AppBlockerService _service;
 
     public AppBlockerServiceTests()
@@ -29,17 +31,19 @@ public sealed class AppBlockerServiceTests : IAsyncLifetime
         _store.Initialize();
 
         var options = Options.Create(new HomeGuardOptions { DataDirectory = _dir.Path, ProcessSweepIntervalSeconds = 600 });
+        var pause = _pause = new PauseState(options, TimeProvider.System, NullLogger<PauseState>.Instance);
         var guard = new ProtectedProcessGuard(new ProtectedPaths(@"C:\Windows", [], @"C:\Program Files\HomeGuard"));
         var enforcer = new AppEnforcer(
             _store,
             _processes,
             new AppBlockEvaluator(guard, _inspector),
             guard,
-            new PauseState(options, TimeProvider.System, NullLogger<PauseState>.Instance),
+            pause,
+            new BlockHistory(),
             options,
             TimeProvider.System,
             NullLogger<AppEnforcer>.Instance);
-        _service = new AppBlockerService(enforcer, _store, _starts, options, TimeProvider.System, NullLogger<AppBlockerService>.Instance);
+        _service = new AppBlockerService(enforcer, _store, pause, _starts, options, TimeProvider.System, NullLogger<AppBlockerService>.Instance);
     }
 
     public async ValueTask InitializeAsync()
@@ -96,6 +100,23 @@ public sealed class AppBlockerServiceTests : IAsyncLifetime
         _processes.IsRunning(100).ShouldBeTrue();
 
         SavePolicy(2, blockGame: true);
+
+        await WaitUntilAsync(() => _processes.Terminated.Contains(100));
+    }
+
+    [Fact]
+    public async Task Resuming_through_the_control_channel_closes_running_blocked_apps_at_once()
+    {
+        var statePath = _dir.File(ServiceStateFile.FileName);
+        ServiceStateFile.Write(statePath, new ServiceState { PausedUntilUtc = DateTimeOffset.UtcNow.AddHours(1) });
+        SavePolicy(1, blockGame: true);
+        _processes.Add(100, Game);
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        _processes.IsRunning(100).ShouldBeTrue();
+
+        // The sweep interval is 10 minutes: only the pause signal can trigger this scan.
+        File.Delete(statePath);
+        _pause.NotifyChanged();
 
         await WaitUntilAsync(() => _processes.Terminated.Contains(100));
     }

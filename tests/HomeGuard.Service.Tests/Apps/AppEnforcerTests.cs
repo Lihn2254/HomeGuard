@@ -21,6 +21,7 @@ public sealed class AppEnforcerTests : IDisposable
     private readonly FakeProcessSystem _processes = new();
     private readonly FakeExecutableInspector _inspector = new();
     private readonly TestLogger<AppEnforcer> _log = new();
+    private readonly BlockHistory _history = new();
     private readonly PolicyStore _store;
     private readonly HomeGuardOptions _options;
 
@@ -57,6 +58,7 @@ public sealed class AppEnforcerTests : IDisposable
             new AppBlockEvaluator(guard, _inspector),
             guard,
             new PauseState(options, time, NullLogger<PauseState>.Instance),
+            _history,
             options,
             time,
             _log);
@@ -75,6 +77,11 @@ public sealed class AppEnforcerTests : IDisposable
         line.ShouldContain("OriginalFileName");
         line.ShouldContain(Game);
         line.ShouldContain("pid 100");
+
+        var record = _history.Recent().ShouldHaveSingleItem();
+        record.Rule.ShouldBe("Example Game");
+        record.ImagePath.ShouldBe(Game);
+        record.DryRun.ShouldBeFalse();
     }
 
     [Fact]
@@ -101,6 +108,7 @@ public sealed class AppEnforcerTests : IDisposable
 
         _processes.TerminateCalls.ShouldBe(0);
         _log.Messages(LogLevel.Information).ShouldHaveSingleItem().ShouldContain("Dry run: would block \"Example Game\"");
+        _history.Recent().ShouldHaveSingleItem().DryRun.ShouldBeTrue();
     }
 
     [Theory]

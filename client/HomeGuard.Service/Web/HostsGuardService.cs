@@ -10,7 +10,8 @@ namespace HomeGuard.Service.Web;
 
 /// <summary>
 /// Keeps HomeGuard's managed section of the hosts file equal to the policy. Checks at start-up,
-/// after every policy change, whenever the hosts file changes (FileSystemWatcher) and every
+/// after every policy change, when enforcement is paused or resumed through the control channel,
+/// whenever the hosts file changes (FileSystemWatcher) and every
 /// <see cref="HomeGuardOptions.HostsCheckIntervalSeconds"/>. A check rewrites the file only when the
 /// section differs, then flushes the DNS cache. While enforcement is paused the section is kept
 /// but emptied.
@@ -67,6 +68,7 @@ internal sealed partial class HostsGuardService : CriticalBackgroundService
     protected override async Task RunAsync(CancellationToken stoppingToken)
     {
         _store.PolicyChanged += OnPolicyChanged;
+        _pause.Changed += OnPauseChanged;
         try
         {
             _watcher = CreateWatcher();
@@ -96,6 +98,7 @@ internal sealed partial class HostsGuardService : CriticalBackgroundService
         finally
         {
             _store.PolicyChanged -= OnPolicyChanged;
+            _pause.Changed -= OnPauseChanged;
         }
     }
 
@@ -192,6 +195,8 @@ internal sealed partial class HostsGuardService : CriticalBackgroundService
     }
 
     private void OnPolicyChanged(object? sender, PolicyChangedEventArgs e) => Signal("policy changed");
+
+    private void OnPauseChanged(object? sender, EventArgs e) => Signal("pause changed");
 
     private void Signal(string reason) => _signals.Writer.TryWrite(reason);
 

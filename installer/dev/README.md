@@ -4,9 +4,9 @@ These scripts install the service in the **test VM** during development. The pro
 
 | Script | Runs on | Does |
 |---|---|---|
-| `Publish.ps1` | Development machine | Builds a self-contained `HomeGuard.Service.exe` into `publish\`, plus these scripts and a sample policy. Changes nothing else. |
-| `Install-Dev.ps1` | Test VM, elevated | Installs or upgrades the service. See the script header for every step. |
-| `Uninstall-Dev.ps1` | Test VM, elevated | Removes the service and binaries; keeps the data folder unless `-RemoveData`. |
+| `Publish.ps1` | Development machine | Builds self-contained `HomeGuard.Service.exe` and `homeguard.exe` (admin CLI) into `publish\`, plus these scripts and the test policies. Changes nothing else. |
+| `Install-Dev.ps1` | Test VM, elevated | Installs or upgrades the service and the CLI, and puts `homeguard` on the machine `PATH`. See the script header for every step. |
+| `Uninstall-Dev.ps1` | Test VM, elevated | Removes the service, binaries and `PATH` entry; keeps the data folder unless `-RemoveData`. |
 
 ## Dev loop
 
@@ -120,3 +120,31 @@ Chrome, Edge and Firefox must be installed in the VM (section 1.4 of the build p
 ### After a major browser update
 
 Browsers occasionally rename or retire policies. After a major Chrome, Edge or Firefox update on the laptop (or at least monthly), repeat rows 4–8 as the child: the policy page shows the DoH policy without errors, the setting is greyed out, and a blocked domain does not load. If a policy page reports the policy as unknown or deprecated, update `client/HomeGuard.Core/Web/BrowserPolicies.cs`.
+
+## M7 verification checklist (admin CLI and control channel)
+
+`homeguard` runs from any **new** prompt once `Install-Dev.ps1` has put `C:\Program Files\HomeGuard` on the machine `PATH`. A session that was already signed in (e.g. `kid`'s) keeps its old `PATH` until it signs out, so rows for `kid` use the full path. Keep the log tail from the M4 checklist open. `homeguard pause` replaces hand-editing `state.json` (M4 row 9).
+
+| # | As | Do | Expect |
+|---|---|---|---|
+| 1 | hgadmin | Install the M7 build: `powershell -ExecutionPolicy Bypass -File .\Install-Dev.ps1 -PolicyPath .\web-blocking-test-policy.json` | Prints `Added C:\Program Files\HomeGuard to the machine PATH` (first time only), then the output of `homeguard status`: version 30, `1 app rule(s); 2 domain rule(s), 5 host name(s)`, `Enforcement:  active`, `Policy file:  OK`. Log: `Control channel listening on pipe HomeGuard.Control` |
+| 2 | hgadmin | A **new** elevated PowerShell in any folder: `where.exe homeguard`, then `homeguard status; $LASTEXITCODE` | `C:\Program Files\HomeGuard\homeguard.exe`; the status as in row 1, then `0` |
+| 3 | kid | `Win+R` → `charmap` | Closed (as in M4) |
+| 4 | hgadmin | `homeguard status` | Under *Recent app blocks*: the time, `Character Map`, `C:\Windows\System32\charmap.exe`, `<VM>\kid` |
+| 5 | hgadmin | `homeguard validate-policy; $LASTEXITCODE` | `C:\ProgramData\HomeGuard\policy.json is valid: policy version 30, 1 app rule(s), 2 domain rule(s) (5 host name(s)).`, `0` |
+| 6 | hgadmin | In the package folder: `homeguard validate-policy .\app-blocking-test-policy.json; $LASTEXITCODE`, then `'{ "schemaVersion": 1 }' \| Set-Content $env:TEMP\bad.json; homeguard validate-policy $env:TEMP\bad.json; $LASTEXITCODE` | First: valid, version 20, `2 app rule(s), 0 domain rule(s)`, `0`. Second: `... is NOT valid` with `[Schema]` lines, `1` |
+| 7 | hgadmin | `homeguard inspect C:\Windows\System32\charmap.exe` | `originalFileName:   charmap.exe`, a 64-character `sha256`, and a suggested rule with `"originalFileName": "charmap.exe"` |
+| 8 | hgadmin | `homeguard inspect "$((Get-AppxPackage Microsoft.WindowsCalculator).InstallLocation)\CalculatorApp.exe"` | `packageFamilyName:  Microsoft.WindowsCalculator_8wekyb3d8bbwe` (the value in `app-blocking-test-policy.json`) and a suggested rule using it |
+| 9 | hgadmin | Elevated Notepad: delete a closing `}` from `C:\ProgramData\HomeGuard\policy.json`, save; then `homeguard reload; $LASTEXITCODE` and `homeguard status` | `policy.json was rejected; still enforcing version 30:` with a `[Parse]` line and position, `1`. Status: `Policy file:  REJECTED, still enforcing version 30` |
+| 10 | hgadmin | Put the `}` back, save; `homeguard reload; $LASTEXITCODE` | `Policy version 30 is ... in force`, `0`; status shows `Policy file:  OK` again |
+| 11 | hgadmin | `homeguard pause 999; $LASTEXITCODE` and `homeguard pause soon; $LASTEXITCODE` | `Minutes must be from 0 to 240.` and a parse error; both `1`; nothing in the log |
+| 12 | hgadmin | `homeguard pause 2` (note the time) | `Enforcement paused until <time>`. Log: `Enforcement paused for 2 minute(s), until ..., by <VM>\hgadmin (pid N)`, then within a few seconds `HomeGuard section of ... emptied while enforcement is paused` and `App blocking is paused until ...` |
+| 13 | kid | Start `charmap`; in PowerShell `Resolve-DnsName example.com` | Character Map stays open; real addresses |
+| 14 | hgadmin | Within the 2 minutes: `Restart-Service HomeGuard`, then `homeguard status` | Still `PAUSED until <the same time>`: the pause survives a restart |
+| 15 | — | Do nothing until the deadline has passed | Within about 15 s after it: `App blocking is active` and `kid`'s Character Map is closed. Within about 60 s: `Hosts file ... updated: 5 name(s) blocked`, and `Resolve-DnsName example.com` as `kid` gives `0.0.0.0` / `::` again |
+| 16 | hgadmin | `homeguard pause 30`, then `homeguard pause 0` | `Enforcement resumed.`; log `Enforcement resumed by <VM>\hgadmin ...`; `charmap` as `kid` is closed again straight away |
+| 17 | kid | `& 'C:\Program Files\HomeGuard\homeguard.exe' status; $LASTEXITCODE`, the same with `pause 60` and with `reload` | Each prints `Access denied. Only administrators can control HomeGuard: run this from an elevated prompt (Run as administrator).` and `3`; the log shows no pause or reload |
+| 18 | hgadmin | A **non-elevated** PowerShell: `homeguard status; $LASTEXITCODE` | Access denied, `3` |
+| 19 | kid | `& 'C:\Program Files\HomeGuard\homeguard.exe' validate-policy; $LASTEXITCODE`, then the same exe with `inspect C:\Windows\System32\charmap.exe` | `Access denied reading C:\ProgramData\HomeGuard\policy.json ...`, `3`; `inspect` works (it reads only the exe) |
+| 20 | hgadmin | `Stop-Service HomeGuard; homeguard status; $LASTEXITCODE`, then `Start-Service HomeGuard` | After about 3 s: `The HomeGuard service is not running or not answering ...`, `2` |
+| 21 | hgadmin | `powershell -ExecutionPolicy Bypass -File .\Uninstall-Dev.ps1`, then `where.exe homeguard` in a new prompt | Prints `Removed C:\Program Files\HomeGuard from the machine PATH.`; `where.exe` finds nothing. Reinstall afterwards if you continue testing |

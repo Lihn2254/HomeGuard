@@ -14,12 +14,13 @@
       6. creates the service (automatic start, LocalSystem) if missing,
       7. sets failure recovery (restart after 5 s, 5 s, 60 s; also on non-zero exit codes),
       8. restricts the service's own permissions so only SYSTEM and Administrators can stop it,
-      9. starts the service and shows the end of its log.
+      9. adds %ProgramFiles%\HomeGuard to the machine PATH, so homeguard.exe works from any new prompt,
+     10. starts the service and shows homeguard status and the end of its log.
 
     Do not run this on the development machine: the service changes system settings.
 
 .PARAMETER SourcePath
-    Folder containing HomeGuard.Service.exe. Default: .\HomeGuard.Service next to this script,
+    Folder containing HomeGuard.Service.exe and homeguard.exe. Default: .\HomeGuard.Service next to this script,
     or <repo>\publish\HomeGuard.Service when run from installer\dev.
 
 .PARAMETER PolicyPath
@@ -51,6 +52,48 @@ $SidAdministrators = '*S-1-5-32-544'
 # Default service permissions, minus user-defined control (CR) for interactive and service logons:
 # SYSTEM and Administrators can stop/start/configure; everyone else can only query status.
 $ServiceSddl = 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLORC;;;IU)(A;;CCLCSWLORC;;;SU)'
+
+$EnvironmentKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+
+# Tells Explorer the environment changed, so prompts opened from now on see the new PATH.
+function Send-EnvironmentChange {
+    if (-not ('HomeGuardDev.EnvironmentNative' -as [type])) {
+        Add-Type -Namespace HomeGuardDev -Name EnvironmentNative -MemberDefinition @"
+[DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
+"@
+    }
+    $result = [UIntPtr]::Zero
+    # HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG, 5 s.
+    [void][HomeGuardDev.EnvironmentNative]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
+}
+
+# Adds or removes a folder in the machine PATH. Returns $true if it changed anything.
+function Update-MachinePath {
+    param([Parameter(Mandatory)][string]$Folder, [switch]$Remove)
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($EnvironmentKey, $true)
+    try {
+        # Work on the raw value: entries such as %SystemRoot%\system32 must stay unexpanded.
+        $raw = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $entries = @($raw -split ';' | Where-Object { $_ })
+        $isFolder = { param($entry) $entry.TrimEnd('\') -ieq $Folder.TrimEnd('\') }
+        $present = @($entries | Where-Object { & $isFolder $_ }).Count -gt 0
+        if ($Remove) {
+            if (-not $present) { return $false }
+            $entries = @($entries | Where-Object { -not (& $isFolder $_) })
+        }
+        else {
+            if ($present) { return $false }
+            $entries += $Folder
+        }
+        $key.SetValue('Path', ($entries -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+    }
+    finally {
+        $key.Dispose()
+    }
+    Send-EnvironmentChange
+    return $true
+}
 
 function Invoke-Native {
     param([Parameter(Mandatory)][string]$FilePath, [string[]]$ArgumentList = @())
@@ -130,13 +173,23 @@ Invoke-Native sc.exe @('failureflag', $ServiceName, '1')
 # 8. Only SYSTEM and Administrators may stop, pause or reconfigure the service.
 Invoke-Native sc.exe @('sdset', $ServiceName, $ServiceSddl)
 
-# 9. Start and report.
+# 9. The admin CLI on the PATH (prompts opened from now on).
+if (Update-MachinePath -Folder $InstallDir) {
+    Write-Host "Added $InstallDir to the machine PATH; open a new prompt to use homeguard."
+}
+
+# 10. Start and report.
 Write-Host "Starting $ServiceName..."
 Start-Service -Name $ServiceName
 (Get-Service -Name $ServiceName).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
 Start-Sleep -Seconds 2
 
 Get-Service -Name $ServiceName | Format-Table -AutoSize Name, Status, StartType
+$cli = Join-Path $InstallDir 'homeguard.exe'
+if (Test-Path $cli) {
+    & $cli status
+    Write-Host ''
+}
 $log = Get-ChildItem (Join-Path $DataDir 'logs') -Filter 'homeguard-*.log' -ErrorAction SilentlyContinue |
     Sort-Object LastWriteTime | Select-Object -Last 1
 if ($log) {

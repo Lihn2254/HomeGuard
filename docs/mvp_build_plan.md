@@ -19,14 +19,14 @@ Update the status column as work moves along. The first milestone that is not **
 | M4 | App blocking: process monitoring and termination | Done | M2, M3 |
 | M5 | Web blocking: managed `hosts` section, DNS flush, tamper re-apply | Done | M2 |
 | M6 | Web blocking: browser DoH policies | Done | M5 |
-| M7 | Admin CLI and service control channel | Not started | M4, M6 |
+| M7 | Admin CLI and service control channel | Done | M4, M6 |
 | M8 | Production installer and uninstaller | Not started | M7 |
 | M9 | Acceptance testing in the VM, then deployment to the laptop | Not started | M8 |
 | M10 | *(Optional)* Helper app with "blocked" toasts | Not started | M7 |
 
 Status values: **Not started**, **In progress**, **Blocked**, **Done**. A milestone is Done only when all of its exit criteria are checked.
 
-**Next step:** M7.
+**Next step:** M8.
 
 ---
 
@@ -326,7 +326,7 @@ Each milestone lists its goal, tasks, deliverables and exit criteria. Estimates 
   - *As built:* also re-applies after every policy change. A difference while the rules are unchanged is logged as a Warning ("was altered; restoring it"), which also reaches the Event Log. Honours `DryRun`.
 - [x] *As built:* `HomeGuard.Service.exe cleanup` removes the section and flushes DNS. `Uninstall-Dev.ps1` runs it after stopping the service; M8's uninstaller and M6's browser policies will reuse it.
 - [x] On pause (M7): remove the section's entries (keep the markers) and restore them when the pause ends.
-  - *As built:* reads `state.json` like the app blocker; the change applies at the next check (at most 60 s).
+  - *As built:* reads `state.json` like the app blocker; the change applies at the next check (at most 60 s), or at once when the pause is set or lifted through `homeguard pause` (M7).
 - [x] Watch for Microsoft Defender flagging the `hosts` file (it reacts to redirects of some well-known domains). Note any domains that trigger it.
   - *As built:* no detection in the VM with the test domains (`example.com`, `example.net`). Re-check with the real D1 domains before M9.
 
@@ -373,8 +373,9 @@ Each milestone lists its goal, tasks, deliverables and exit criteria. Estimates 
 
 **Tasks**
 
-- [ ] Control channel: a named pipe `\\.\pipe\HomeGuard.Control` created by the service with a `PipeSecurity` granting access to SYSTEM and Administrators only. Because UAC filters the admin group out of non-elevated tokens, the CLI must run from an **elevated** prompt; the standard user cannot connect at all. Small JSON request/response messages.
-- [ ] Commands:
+- [x] Control channel: a named pipe `\\.\pipe\HomeGuard.Control` created by the service with a `PipeSecurity` granting access to SYSTEM and Administrators only. Because UAC filters the admin group out of non-elevated tokens, the CLI must run from an **elevated** prompt; the standard user cannot connect at all. Small JSON request/response messages.
+  - *As built:* protocol and client in `client/HomeGuard.Core/Control/` (one request and one response per connection, each JSON preceded by a 4-byte length; 1 MB limit); server in `client/HomeGuard.Service/Control/`. The ACL also denies network logons. The first pipe instance is created with `FirstPipeInstance` and the next instance exists before a client is served, so another process cannot take over the name while the service runs; if the name is taken at start-up the service logs an Error and retries (enforcement is unaffected). The service identifies each client by process id and account in the log (`... by VM\hgadmin (pid N)`). One client at a time, 10 s limit per client. A console (dry-run) run also admits the user who started it, so the CLI can be tried on the development machine.
+- [x] Commands:
 
   | Command | Behaviour |
   |---|---|
@@ -384,14 +385,17 @@ Each milestone lists its goal, tasks, deliverables and exit criteria. Estimates 
   | `homeguard validate-policy [path]` | Validate a file **without** the service (runs Core locally). Use before saving edits. |
   | `homeguard inspect <exe-path>` | *Addition to the overview's list:* prints original filename, SHA-256, publisher and package family name, ready to paste into a rule. Answers decision D1 quickly. |
 
-- [ ] Exit codes: 0 success, 1 validation failure, 2 service unreachable, 3 access denied.
-- [ ] Copy `homeguard.exe` into `%ProgramFiles%\HomeGuard\` and add that folder to the machine `PATH` in the installer.
+  - *As built:* `status` shows the service version and start time, dry run, the policy version, source and the time it came into force, rejection errors, the pause deadline, rule and host-name counts, and the last 10 app blocks (kept in memory since the service started; web blocks are not observable). `reload` goes through the policy watcher, so it is logged like any other reload. `pause` writes `pausedUntilUtc` (keeping the registry backups in `state.json`) and tells the app blocker and the hosts guard to re-check at once; when the deadline passes they pick it up at their next check (15 s and 60 s). `validate-policy` defaults to `%ProgramData%\HomeGuard\policy.json`. `inspect` reads the file only, so it works without the service and for any user: it derives the package family name from the Store install folder, prints notes (protected programs, Windows publishers, missing version info, no embedded signature) and a suggested rule (package family name, else original filename, else SHA-256; never publisher).
+- [x] Exit codes: 0 success, 1 validation failure, 2 service unreachable, 3 access denied.
+  - *As built:* 1 also covers a bad command line and a request the service refused; `validate-policy` of an unreadable file returns 3.
+- [x] Copy `homeguard.exe` into `%ProgramFiles%\HomeGuard\` and add that folder to the machine `PATH` in the installer.
+  - *As built:* `Publish.ps1` publishes `homeguard.exe` next to the service; `Install-Dev.ps1` adds the folder to the machine `PATH` (raw `REG_EXPAND_SZ` value, so `%SystemRoot%` entries stay unexpanded) and `Uninstall-Dev.ps1` removes it. M8 reuses this logic.
 
-**Exit criteria**
+**Exit criteria (in the VM; run the M7 checklist in `installer/dev/README.md`)**
 
-- [ ] All commands work from an elevated prompt as `hgadmin` in the VM.
-- [ ] As `kid` (or non-elevated `hgadmin`), `status`/`pause`/`reload` fail with "access denied".
-- [ ] `pause 2` lets a blocked app run and a blocked site load; both are blocked again ~2 minutes later without any action, including across a service restart in between.
+- [x] All commands work from an elevated prompt as `hgadmin` in the VM.
+- [x] As `kid` (or non-elevated `hgadmin`), `status`/`pause`/`reload` fail with "access denied".
+- [x] `pause 2` lets a blocked app run and a blocked site load; both are blocked again ~2 minutes later without any action, including across a service restart in between.
 
 ---
 

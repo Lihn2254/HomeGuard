@@ -25,6 +25,7 @@ internal sealed partial class PolicyWatcherService : CriticalBackgroundService
     private readonly HomeGuardOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<PolicyWatcherService> _logger;
+    private readonly Lock _reloadLock = new();
     private readonly Channel<bool> _signals =
         Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
 
@@ -44,8 +45,23 @@ internal sealed partial class PolicyWatcherService : CriticalBackgroundService
 
     public override Task StartAsync(CancellationToken cancellationToken)
     {
-        Report(_store.Initialize(), initial: true);
+        lock (_reloadLock)
+        {
+            Report(_store.Initialize(), initial: true);
+        }
+
         return base.StartAsync(cancellationToken);
+    }
+
+    /// <summary>Re-reads policy.json now (<c>homeguard reload</c>) and logs the outcome like any other reload.</summary>
+    public PolicyUpdateResult ReloadNow()
+    {
+        lock (_reloadLock)
+        {
+            var result = _store.Reload();
+            Report(result, initial: false);
+            return result;
+        }
     }
 
     public override void Dispose()
@@ -75,7 +91,7 @@ internal sealed partial class PolicyWatcherService : CriticalBackgroundService
                 RecreateWatcher();
             }
 
-            Report(_store.Reload(), initial: false);
+            ReloadNow();
         }
 
         await recheck.ConfigureAwait(false);

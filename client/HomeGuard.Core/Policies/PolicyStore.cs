@@ -45,10 +45,12 @@ public sealed class PolicyStore
     public const string LastKnownGoodFileName = "policy.lkg.json";
 
     private readonly Lock _gate = new();
-    private volatile Snapshot _current = new(Policy.Empty, PolicySource.None, null, []);
+    private readonly TimeProvider _time;
+    private volatile Snapshot _current = new(Policy.Empty, PolicySource.None, null, [], null);
 
-    public PolicyStore(string dataDirectory)
+    public PolicyStore(string dataDirectory, TimeProvider? time = null)
     {
+        _time = time ?? TimeProvider.System;
         ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
         PolicyFilePath = Path.Combine(dataDirectory, PolicyFileName);
         LastKnownGoodFilePath = Path.Combine(dataDirectory, LastKnownGoodFileName);
@@ -65,6 +67,9 @@ public sealed class PolicyStore
     public Policy Current => _current.Policy;
 
     public PolicySource CurrentSource => _current.Source;
+
+    /// <summary>When the policy in force was put in force by this instance; null while it is <see cref="Policy.Empty"/>.</summary>
+    public DateTimeOffset? CurrentLoadedAtUtc => _current.LoadedAtUtc;
 
     /// <summary>Errors from the most recent load attempt of policy.json; empty if it succeeded.</summary>
     public IReadOnlyList<PolicyError> LastErrors => _current.LastErrors;
@@ -83,7 +88,7 @@ public sealed class PolicyStore
             if (primary.IsValid)
             {
                 SaveLastKnownGood(bytes!, warnings);
-                result = Apply(new Snapshot(primary.Policy, PolicySource.PolicyFile, bytes, []), warnings);
+                result = Apply(new Snapshot(primary.Policy, PolicySource.PolicyFile, bytes, [], null), warnings);
             }
             else
             {
@@ -91,12 +96,12 @@ public sealed class PolicyStore
                 if (fallback.IsValid)
                 {
                     warnings.Add($"{PolicyFileName} is invalid; using the last-known-good copy (version {fallback.Policy.PolicyVersion}).");
-                    result = Apply(new Snapshot(fallback.Policy, PolicySource.LastKnownGood, lkgBytes, primary.Errors), warnings);
+                    result = Apply(new Snapshot(fallback.Policy, PolicySource.LastKnownGood, lkgBytes, primary.Errors, null), warnings);
                 }
                 else
                 {
                     warnings.Add($"No valid policy or last-known-good copy; nothing is enforced. Last-known-good: {string.Join("; ", fallback.Errors)}");
-                    result = Apply(new Snapshot(Policy.Empty, PolicySource.None, null, primary.Errors), warnings);
+                    result = Apply(new Snapshot(Policy.Empty, PolicySource.None, null, primary.Errors, null), warnings);
                 }
             }
         }
@@ -130,7 +135,7 @@ public sealed class PolicyStore
             else
             {
                 SaveLastKnownGood(bytes!, warnings);
-                result = Apply(new Snapshot(loaded.Policy, PolicySource.PolicyFile, bytes, []), warnings);
+                result = Apply(new Snapshot(loaded.Policy, PolicySource.PolicyFile, bytes, [], null), warnings);
             }
         }
 
@@ -141,8 +146,9 @@ public sealed class PolicyStore
     private PolicyUpdateResult Apply(Snapshot next, List<string> warnings)
     {
         var previous = _current;
-        _current = next;
         var changed = previous.Source != next.Source || !SameBytes(previous.Bytes, next.Bytes);
+        var loadedAt = next.Source == PolicySource.None ? null : changed ? _time.GetUtcNow() : previous.LoadedAtUtc;
+        _current = next with { LoadedAtUtc = loadedAt };
         return new PolicyUpdateResult(changed, next.Policy, next.Source, next.LastErrors, warnings);
     }
 
@@ -175,5 +181,5 @@ public sealed class PolicyStore
         }
     }
 
-    private sealed record Snapshot(Policy Policy, PolicySource Source, byte[]? Bytes, IReadOnlyList<PolicyError> LastErrors);
+    private sealed record Snapshot(Policy Policy, PolicySource Source, byte[]? Bytes, IReadOnlyList<PolicyError> LastErrors, DateTimeOffset? LoadedAtUtc);
 }

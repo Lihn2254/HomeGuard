@@ -1,5 +1,4 @@
-using HomeGuard.Core;
+using HomeGuard.Cli;
+using HomeGuard.Core.Control;
 
-// Skeleton only. Commands (status, reload, pause, validate-policy, inspect) arrive in M7.
-Console.WriteLine($"{CoreInfo.ProductName} admin CLI (not implemented yet)");
-return 0;
+return await CliApp.RunAsync(args, new ControlClient(), Console.Out, Console.Error, TimeProvider.System).ConfigureAwait(false);

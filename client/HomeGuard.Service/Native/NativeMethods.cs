@@ -3,7 +3,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace HomeGuard.Service.Native;
 
-/// <summary>Win32 functions used to inspect and terminate processes.</summary>
+/// <summary>Win32 functions used to inspect and terminate processes, and to identify control-channel clients.</summary>
 internal static unsafe partial class NativeMethods
 {
     public const uint PROCESS_TERMINATE = 0x0001;
@@ -39,6 +39,11 @@ internal static unsafe partial class NativeMethods
     /// <summary>Returns a Win32 error code; does not set the last error.</summary>
     [LibraryImport("kernel32.dll")]
     public static partial int GetPackageFamilyName(SafeProcessHandle process, ref int length, char* packageFamilyName);
+
+    /// <summary>The process at the other end of a named pipe the caller is the server of (M7 control channel).</summary>
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out int clientProcessId);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

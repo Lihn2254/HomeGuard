@@ -5,7 +5,8 @@
 .DESCRIPTION
     Stops the service and runs HomeGuard.Service.exe cleanup, which removes HomeGuard's section from
     the hosts file, flushes the DNS cache and restores the browser DoH policies to their values before
-    HomeGuard (backups in state.json). Then deletes the service and removes %ProgramFiles%\HomeGuard.
+    HomeGuard (backups in state.json). Then deletes the service, removes %ProgramFiles%\HomeGuard and
+    takes it off the machine PATH.
     The data folder (%ProgramData%\HomeGuard: policy, last-known-good copy, state, logs) is kept unless
     -RemoveData is given.
 
@@ -31,6 +32,48 @@ $ErrorActionPreference = 'Stop'
 $ServiceName = 'HomeGuard'
 $InstallDir = Join-Path $env:ProgramFiles 'HomeGuard'
 $DataDir = Join-Path $env:ProgramData 'HomeGuard'
+
+$EnvironmentKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+
+# Tells Explorer the environment changed, so prompts opened from now on see the new PATH.
+function Send-EnvironmentChange {
+    if (-not ('HomeGuardDev.EnvironmentNative' -as [type])) {
+        Add-Type -Namespace HomeGuardDev -Name EnvironmentNative -MemberDefinition @"
+[DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
+"@
+    }
+    $result = [UIntPtr]::Zero
+    # HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG, 5 s.
+    [void][HomeGuardDev.EnvironmentNative]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
+}
+
+# Adds or removes a folder in the machine PATH. Returns $true if it changed anything.
+function Update-MachinePath {
+    param([Parameter(Mandatory)][string]$Folder, [switch]$Remove)
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($EnvironmentKey, $true)
+    try {
+        # Work on the raw value: entries such as %SystemRoot%\system32 must stay unexpanded.
+        $raw = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $entries = @($raw -split ';' | Where-Object { $_ })
+        $isFolder = { param($entry) $entry.TrimEnd('\') -ieq $Folder.TrimEnd('\') }
+        $present = @($entries | Where-Object { & $isFolder $_ }).Count -gt 0
+        if ($Remove) {
+            if (-not $present) { return $false }
+            $entries = @($entries | Where-Object { -not (& $isFolder $_) })
+        }
+        else {
+            if ($present) { return $false }
+            $entries += $Folder
+        }
+        $key.SetValue('Path', ($entries -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+    }
+    finally {
+        $key.Dispose()
+    }
+    Send-EnvironmentChange
+    return $true
+}
 
 $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 if ($service) {
@@ -63,6 +106,10 @@ if (Test-Path $exe) {
 if (Test-Path $InstallDir) {
     Write-Host "Removing $InstallDir..."
     Remove-Item -Recurse -Force $InstallDir
+}
+
+if (Update-MachinePath -Folder $InstallDir -Remove) {
+    Write-Host "Removed $InstallDir from the machine PATH."
 }
 
 if ($RemoveData -and (Test-Path $DataDir)) {

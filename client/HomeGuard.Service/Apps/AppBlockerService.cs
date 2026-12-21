@@ -2,6 +2,7 @@ using System.Threading.Channels;
 using HomeGuard.Core.Policies;
 using HomeGuard.Service.Configuration;
 using HomeGuard.Service.Hosting;
+using HomeGuard.Service.State;
 using Microsoft.Extensions.Options;
 
 namespace HomeGuard.Service.Apps;
@@ -11,13 +12,15 @@ namespace HomeGuard.Service.Apps;
 /// <list type="bullet">
 /// <item>each process start reported by <see cref="IProcessStartSource"/>;</item>
 /// <item>a full scan at start-up, after every policy change, after the start watcher recovers,
-/// and every <see cref="HomeGuardOptions.ProcessSweepIntervalSeconds"/> as a safety net.</item>
+/// when enforcement is paused or resumed through the control channel, and every
+/// <see cref="HomeGuardOptions.ProcessSweepIntervalSeconds"/> as a safety net.</item>
 /// </list>
 /// </summary>
 internal sealed partial class AppBlockerService : CriticalBackgroundService
 {
     private readonly AppEnforcer _enforcer;
     private readonly PolicyStore _store;
+    private readonly PauseState _pause;
     private readonly IProcessStartSource _starts;
     private readonly HomeGuardOptions _options;
     private readonly TimeProvider _time;
@@ -30,6 +33,7 @@ internal sealed partial class AppBlockerService : CriticalBackgroundService
     public AppBlockerService(
         AppEnforcer enforcer,
         PolicyStore store,
+        PauseState pause,
         IProcessStartSource starts,
         IOptions<HomeGuardOptions> options,
         TimeProvider time,
@@ -38,6 +42,7 @@ internal sealed partial class AppBlockerService : CriticalBackgroundService
     {
         _enforcer = enforcer;
         _store = store;
+        _pause = pause;
         _starts = starts;
         _options = options.Value;
         _time = time;
@@ -47,6 +52,7 @@ internal sealed partial class AppBlockerService : CriticalBackgroundService
     protected override async Task RunAsync(CancellationToken stoppingToken)
     {
         _store.PolicyChanged += OnPolicyChanged;
+        _pause.Changed += OnPauseChanged;
         try
         {
             RequestScan("start-up");
@@ -66,6 +72,7 @@ internal sealed partial class AppBlockerService : CriticalBackgroundService
         finally
         {
             _store.PolicyChanged -= OnPolicyChanged;
+            _pause.Changed -= OnPauseChanged;
         }
     }
 
@@ -95,6 +102,8 @@ internal sealed partial class AppBlockerService : CriticalBackgroundService
     }
 
     private void OnPolicyChanged(object? sender, PolicyChangedEventArgs e) => RequestScan("policy changed");
+
+    private void OnPauseChanged(object? sender, EventArgs e) => RequestScan("pause changed");
 
     /// <summary>Queues a full scan unless one is already waiting.</summary>
     private void RequestScan(string reason)

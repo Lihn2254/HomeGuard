@@ -1,5 +1,6 @@
 using System.Security.Principal;
 using HomeGuard.Core.Apps;
+using HomeGuard.Core.Control;
 using HomeGuard.Core.Policies;
 using HomeGuard.Core.Safety;
 using HomeGuard.Service.Configuration;
@@ -21,6 +22,7 @@ internal sealed partial class AppEnforcer
     private readonly AppBlockEvaluator _evaluator;
     private readonly ProtectedProcessGuard _guard;
     private readonly PauseState _pause;
+    private readonly BlockHistory _history;
     private readonly HomeGuardOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<AppEnforcer> _logger;
@@ -38,6 +40,7 @@ internal sealed partial class AppEnforcer
         AppBlockEvaluator evaluator,
         ProtectedProcessGuard guard,
         PauseState pause,
+        BlockHistory history,
         IOptions<HomeGuardOptions> options,
         TimeProvider time,
         ILogger<AppEnforcer> logger)
@@ -47,6 +50,7 @@ internal sealed partial class AppEnforcer
         _evaluator = evaluator;
         _guard = guard;
         _pause = pause;
+        _history = history;
         _options = options.Value;
         _time = time;
         _logger = logger;
@@ -165,6 +169,7 @@ internal sealed partial class AppEnforcer
                 var dryRunUser = UserName(process);
                 LogWouldBlock(_logger, match.Rule.Label, match.RuleIndex, match.MatchedFields, fallback,
                     facts.ImagePath, facts.ProcessId, dryRunUser, facts.SessionId);
+                _history.Add(new BlockRecord(_time.GetUtcNow(), match.Rule.Label, facts.ImagePath, dryRunUser, DryRun: true));
             }
 
             return;
@@ -181,6 +186,7 @@ internal sealed partial class AppEnforcer
                 var user = UserName(process);
                 LogBlocked(_logger, match.Rule.Label, match.RuleIndex, match.MatchedFields, fallback,
                     facts.ImagePath, facts.ProcessId, user, facts.SessionId, latencyMs);
+                _history.Add(new BlockRecord(_time.GetUtcNow(), match.Rule.Label, facts.ImagePath, user, DryRun: false));
                 break;
             case TerminateOutcome.Exited:
                 LogAlreadyExited(_logger, facts.ImagePath, facts.ProcessId);

@@ -3,6 +3,7 @@ using HomeGuard.Core.Policies;
 using HomeGuard.Core.Safety;
 using HomeGuard.Service.Apps;
 using HomeGuard.Service.Configuration;
+using HomeGuard.Service.Control;
 using HomeGuard.Service.Hosting;
 using HomeGuard.Service.Policies;
 using HomeGuard.Service.Security;
@@ -75,12 +76,25 @@ try
     builder.Services.AddSingleton<IPolicyRegistry>(new WindowsPolicyRegistry());
     builder.Services.AddSingleton<BrowserPolicyEnforcer>();
 
+    // Control channel for homeguard.exe (M7).
+    builder.Services.AddSingleton<BlockHistory>();
+    builder.Services.AddSingleton<PolicyWatcherService>();
+    builder.Services.AddSingleton<ControlRequestHandler>();
+
     // Order matters: hosted services start in registration order, and the policy must be loaded
-    // before any enforcer (M4-M6) starts.
-    builder.Services.AddHostedService<PolicyWatcherService>();
+    // before any enforcer (M4-M6) starts. The control channel comes last.
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<PolicyWatcherService>());
     builder.Services.AddHostedService<AppBlockerService>();
     builder.Services.AddHostedService<HostsGuardService>();
     builder.Services.AddHostedService<BrowserPolicyService>();
+    // A console run (development, dry run) also admits the user who started it, so the CLI can be
+    // tried without elevation; the installed service admits SYSTEM and Administrators only.
+    builder.Services.AddHostedService(sp => new ControlPipeServer(
+        sp.GetRequiredService<ControlRequestHandler>(),
+        sp.GetRequiredService<IProcessSystem>(),
+        sp.GetRequiredService<ILogger<ControlPipeServer>>(),
+        HomeGuard.Core.Control.ControlChannel.PipeName,
+        () => ControlPipeSecurity.Create(includeCurrentUser: !isWindowsService)));
 
     using var host = builder.Build();
 

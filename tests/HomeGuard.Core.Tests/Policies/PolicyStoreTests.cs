@@ -170,4 +170,47 @@ public sealed class PolicyStoreTests : IDisposable
 
         raised.ShouldBe([5, 6]);
     }
+
+    [Fact]
+    public void The_load_time_is_recorded_when_a_policy_comes_into_force_and_kept_while_it_stays()
+    {
+        var time = new ManualTime { Now = new DateTimeOffset(2026, 12, 20, 9, 0, 0, TimeSpan.Zero) };
+        var store = new PolicyStore(_dir.Path, time);
+        store.CurrentLoadedAtUtc.ShouldBeNull();
+
+        WritePolicy(PolicyJson(5));
+        store.Initialize();
+        store.CurrentLoadedAtUtc.ShouldBe(time.Now);
+
+        var first = time.Now;
+        time.Now = first.AddMinutes(5);
+        store.Reload().Changed.ShouldBeFalse();
+        store.CurrentLoadedAtUtc.ShouldBe(first);
+
+        WritePolicy(Broken);
+        store.Reload();
+        store.CurrentLoadedAtUtc.ShouldBe(first);
+
+        WritePolicy(PolicyJson(6));
+        store.Reload().Changed.ShouldBeTrue();
+        store.CurrentLoadedAtUtc.ShouldBe(time.Now);
+    }
+
+    [Fact]
+    public void Nothing_in_force_means_no_load_time()
+    {
+        WritePolicy(Broken);
+
+        _store.Initialize();
+
+        _store.CurrentSource.ShouldBe(PolicySource.None);
+        _store.CurrentLoadedAtUtc.ShouldBeNull();
+    }
+
+    private sealed class ManualTime : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
 }

@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-    Builds the HomeGuard service for the test VM.
+    Builds the HomeGuard service and the admin CLI (homeguard.exe) for the test VM.
 
 .DESCRIPTION
-    Runs on the development machine. Publishes HomeGuard.Service as a single self-contained
-    win-x64 executable (no .NET runtime needed in the VM) and copies the dev install scripts and a
+    Runs on the development machine. Publishes HomeGuard.Service and homeguard.exe as single
+    self-contained win-x64 executables (no .NET runtime needed in the VM) and copies the dev install scripts and a
     sample policy next to it. Copy the whole output folder into the VM, then run Install-Dev.ps1
     there. Nothing on this machine is installed or changed apart from the output folder.
 
@@ -46,8 +46,19 @@ Write-Host "Publishing HomeGuard.Service ($Configuration, win-x64, self-containe
     --output $serviceOutput
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE." }
 
+# The CLI goes into the same folder: Install-Dev.ps1 copies both to %ProgramFiles%\HomeGuard.
+Write-Host "Publishing homeguard.exe ($Configuration, win-x64, self-contained)..."
+& dotnet publish (Join-Path $repoRoot 'client\HomeGuard.Cli\HomeGuard.Cli.csproj') `
+    --configuration $Configuration `
+    --runtime win-x64 `
+    --self-contained true `
+    -p:PublishSingleFile=true `
+    --output $serviceOutput
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE." }
+
 # Symbols are useful for crash logs; anything else unexpected is worth knowing about.
-Get-ChildItem $serviceOutput | Where-Object { $_.Name -notin @('HomeGuard.Service.exe', 'HomeGuard.Service.pdb', 'HomeGuard.Core.pdb', 'appsettings.json') } |
+$expected = @('HomeGuard.Service.exe', 'HomeGuard.Service.pdb', 'homeguard.exe', 'homeguard.pdb', 'HomeGuard.Core.pdb', 'appsettings.json')
+Get-ChildItem $serviceOutput | Where-Object { $_.Name -notin $expected } |
     ForEach-Object { Write-Warning "Unexpected file in the package: $($_.Name)" }
 
 Copy-Item (Join-Path $PSScriptRoot 'Install-Dev.ps1'), (Join-Path $PSScriptRoot 'Uninstall-Dev.ps1') $OutputDirectory

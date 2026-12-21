@@ -25,6 +25,14 @@ internal sealed partial class PauseState
         _logger = logger;
     }
 
+    /// <summary>
+    /// Raised by <see cref="NotifyChanged"/> after the control channel pauses or resumes enforcement,
+    /// so enforcers re-check at once instead of at their next periodic check. Handlers must be short.
+    /// </summary>
+    public event EventHandler? Changed;
+
+    public void NotifyChanged() => Changed?.Invoke(this, EventArgs.Empty);
+
     /// <summary>The time enforcement resumes, or null if it is not paused.</summary>
     public DateTimeOffset? PausedUntil()
     {
