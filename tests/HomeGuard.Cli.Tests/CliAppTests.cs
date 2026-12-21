@@ -89,6 +89,22 @@ public sealed class CliAppTests : IDisposable
     }
 
     [Fact]
+    public async Task Status_json_is_machine_readable()
+    {
+        _client.Respond(new ControlResponse { Ok = true, Status = Status() });
+
+        (await RunAsync("status", "--json")).ShouldBe(ExitCodes.Success);
+
+        using var document = System.Text.Json.JsonDocument.Parse(Output);
+        var root = document.RootElement;
+        root.GetProperty("policyVersion").GetInt64().ShouldBe(30);
+        root.GetProperty("policySource").GetString().ShouldBe("PolicyFile");
+        root.GetProperty("policyErrors").GetArrayLength().ShouldBe(0);
+        root.GetProperty("recentBlocks")[0].GetProperty("rule").GetString().ShouldBe("Character Map");
+        root.TryGetProperty("pausedUntilUtc", out _).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task Status_shows_a_pause_a_rejected_policy_and_dry_run()
     {
         _client.Respond(new ControlResponse

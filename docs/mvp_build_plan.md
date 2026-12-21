@@ -20,13 +20,13 @@ Update the status column as work moves along. The first milestone that is not **
 | M5 | Web blocking: managed `hosts` section, DNS flush, tamper re-apply | Done | M2 |
 | M6 | Web blocking: browser DoH policies | Done | M5 |
 | M7 | Admin CLI and service control channel | Done | M4, M6 |
-| M8 | Production installer and uninstaller | Not started | M7 |
+| M8 | Production installer and uninstaller | Done | M7 |
 | M9 | Acceptance testing in the VM, then deployment to the laptop | Not started | M8 |
 | M10 | *(Optional)* Helper app with "blocked" toasts | Not started | M7 |
 
 Status values: **Not started**, **In progress**, **Blocked**, **Done**. A milestone is Done only when all of its exit criteria are checked.
 
-**Next step:** M8.
+**Next step:** M9.
 
 ---
 
@@ -405,22 +405,29 @@ Each milestone lists its goal, tasks, deliverables and exit criteria. Estimates 
 
 **Tasks**
 
-- [ ] `installer/Install-HomeGuard.ps1 -ChildAccount <name> [-PolicyPath <file>]`:
-  - [ ] `#Requires -RunAsAdministrator`; abort otherwise.
-  - [ ] **Refuse to continue if `-ChildAccount` is a member of Administrators** (risk table in the overview). Also warn if the current user is the child account.
-  - [ ] Validate the initial policy with `homeguard validate-policy` before installing anything.
-  - [ ] Install binaries, data folder ACLs, initial policy, Event Log source, service with recovery actions, `PATH` entry (reusing the M2 dev scripts' logic).
-  - [ ] Start the service and wait until `homeguard status` reports the policy loaded.
-  - [ ] Print a post-install checklist (the manual hardening from overview section 3.3: BIOS/UEFI password, USB boot off, BitLocker/device encryption).
-  - [ ] Idempotent: running it again upgrades in place (stop service → replace binaries → start).
-- [ ] `installer/Uninstall-HomeGuard.ps1`: stop and delete the service; remove the hosts section and flush DNS; restore browser policy values from `state.json`; remove the `PATH` entry; keep `%ProgramData%\HomeGuard\` unless `-RemoveData` is given.
-- [ ] A short `docs/install.md` with the exact commands.
+- [x] `installer/Install-HomeGuard.ps1 -ChildAccount <name> [-PolicyPath <file>]`:
+  - [x] `#Requires -RunAsAdministrator`; abort otherwise.
+  - [x] **Refuse to continue if `-ChildAccount` is a member of Administrators** (risk table in the overview). Also warn if the current user is the child account.
+    - *As built:* `-ChildAccount` takes one or more names. Each must resolve to a **local user** (groups and domain or cloud accounts are refused; Microsoft-account sign-ins on a home PC are local accounts). Administrators membership is read through ADSI, including local groups nested in Administrators. The "signed in as the child" warning compares the console user (`Win32_ComputerSystem.UserName`), because the elevated installer itself runs with the admin's token.
+  - [x] Validate the initial policy with `homeguard validate-policy` before installing anything.
+    - *As built:* uses the package's own `homeguard.exe`. The first install requires `-PolicyPath`; an upgrade without it validates the installed policy and only warns if it is invalid (the service keeps the last-known-good copy).
+  - [x] Install binaries, data folder ACLs, initial policy, Event Log source, service with recovery actions, `PATH` entry (reusing the M2 dev scripts' logic).
+    - *As built:* the steps live in `installer/HomeGuard.Setup.psm1`, used by both the production and the dev scripts. Installed files are unblocked (no internet-zone mark). An existing service is re-pointed with `sc.exe config` (path, automatic start, LocalSystem). The uninstaller and the module are copied to `%ProgramFiles%\HomeGuard`, so uninstalling does not need the package.
+  - [x] Start the service and wait until `homeguard status` reports the policy loaded.
+    - *As built:* polls the new `homeguard status --json` for up to 60 s until `policy.json` is in force without errors at the expected `policyVersion`.
+  - [x] Print a post-install checklist (the manual hardening from overview section 3.3: BIOS/UEFI password, USB boot off, BitLocker/device encryption).
+  - [x] Idempotent: running it again upgrades in place (stop service → replace binaries → start).
+    - *As built:* if a step fails after the service was stopped, the installer starts it again before reporting the error.
+- [x] `installer/Uninstall-HomeGuard.ps1`: stop and delete the service; remove the hosts section and flush DNS; restore browser policy values from `state.json`; remove the `PATH` entry; keep `%ProgramData%\HomeGuard\` unless `-RemoveData` is given.
+  - *As built:* asks for confirmation (type `uninstall`; `-Force` skips it). Runs `cleanup` before deleting anything; if cleanup fails it stops there, so running it again retries. `-RemoveData` also removes the Event Log source. Ends by checking that no service and no hosts section remain.
+- [x] A short `docs/install.md` with the exact commands.
+- [x] *As built:* `installer/Build-Package.ps1` runs the unit tests, publishes both executables and lays out `artifacts\HomeGuard-<version>\` (`bin\`, the scripts, the module, `install.md`; `-Zip` for one file). It refuses to package unexpected files or settings with `DryRun` or `AllowConsoleEnforcement` on.
 
-**Exit criteria**
+**Exit criteria (in the VM; run the M8 checklist in `installer/dev/README.md`)**
 
-- [ ] From `baseline-clean`: install → verify → uninstall leaves no service, no hosts section, no HomeGuard browser policies.
-- [ ] The installer refuses to run non-elevated, and refuses when the child account is an admin.
-- [ ] Re-running the installer on an installed system upgrades without losing the policy.
+- [x] From `baseline-clean`: install → verify → uninstall leaves no service, no hosts section, no HomeGuard browser policies.
+- [x] The installer refuses to run non-elevated, and refuses when the child account is an admin.
+- [x] Re-running the installer on an installed system upgrades without losing the policy.
 
 ---
 

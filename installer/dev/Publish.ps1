@@ -62,6 +62,7 @@ Get-ChildItem $serviceOutput | Where-Object { $_.Name -notin $expected } |
     ForEach-Object { Write-Warning "Unexpected file in the package: $($_.Name)" }
 
 Copy-Item (Join-Path $PSScriptRoot 'Install-Dev.ps1'), (Join-Path $PSScriptRoot 'Uninstall-Dev.ps1') $OutputDirectory
+Copy-Item (Join-Path $PSScriptRoot '..\HomeGuard.Setup.psm1') $OutputDirectory
 Copy-Item (Join-Path $repoRoot 'testdata\policies\valid\overview-example.json') (Join-Path $OutputDirectory 'sample-policy.json')
 Copy-Item (Join-Path $repoRoot 'testdata\policies\valid\vm-app-blocking.json') (Join-Path $OutputDirectory 'app-blocking-test-policy.json')
 Copy-Item (Join-Path $repoRoot 'testdata\policies\valid\vm-web-blocking.json') (Join-Path $OutputDirectory 'web-blocking-test-policy.json')

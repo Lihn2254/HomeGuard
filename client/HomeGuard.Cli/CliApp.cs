@@ -54,8 +54,9 @@ internal sealed class CliApp
     {
         var root = new RootCommand("HomeGuard admin tool. status, reload and pause need an elevated prompt and a running service.");
 
-        var status = new Command("status", "Show the service state, the policy in force, the pause state and recent blocks.");
-        status.SetAction((_, ct) => StatusAsync(ct));
+        var json = new Option<bool>("--json") { Description = "Print the status as JSON, for scripts." };
+        var status = new Command("status", "Show the service state, the policy in force, the pause state and recent blocks.") { json };
+        status.SetAction((parse, ct) => StatusAsync(parse.GetValue(json), ct));
         root.Subcommands.Add(status);
 
         var reload = new Command("reload", "Re-read policy.json now and report validation errors.");
@@ -88,7 +89,7 @@ internal sealed class CliApp
         return root;
     }
 
-    private async Task<int> StatusAsync(CancellationToken cancellationToken)
+    private async Task<int> StatusAsync(bool asJson, CancellationToken cancellationToken)
     {
         var (response, exitCode) = await SendAsync(new ControlRequest(ControlCommands.Status), cancellationToken).ConfigureAwait(false);
         if (response is null)
@@ -99,6 +100,12 @@ internal sealed class CliApp
         if (response.Status is not { } status)
         {
             return UnexpectedAnswer();
+        }
+
+        if (asJson)
+        {
+            _out.WriteLine(JsonSerializer.Serialize(status, ControlJsonContext.Default.StatusReport));
+            return ExitCodes.Success;
         }
 
         var now = _time.GetUtcNow();

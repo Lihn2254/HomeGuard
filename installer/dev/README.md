@@ -1,6 +1,6 @@
 # Development install (test VM only)
 
-These scripts install the service in the **test VM** during development. The production installer arrives in M8.
+These scripts install the service in the **test VM** during development. The production scripts (`installer\Install-HomeGuard.ps1`, `Uninstall-HomeGuard.ps1`, packaged by `installer\Build-Package.ps1`; see `docs/install.md`) share their steps with these through `installer\HomeGuard.Setup.psm1`.
 
 | Script | Runs on | Does |
 |---|---|---|
@@ -148,3 +148,28 @@ Browsers occasionally rename or retire policies. After a major Chrome, Edge or F
 | 19 | kid | `& 'C:\Program Files\HomeGuard\homeguard.exe' validate-policy; $LASTEXITCODE`, then the same exe with `inspect C:\Windows\System32\charmap.exe` | `Access denied reading C:\ProgramData\HomeGuard\policy.json ...`, `3`; `inspect` works (it reads only the exe) |
 | 20 | hgadmin | `Stop-Service HomeGuard; homeguard status; $LASTEXITCODE`, then `Start-Service HomeGuard` | After about 3 s: `The HomeGuard service is not running or not answering ...`, `2` |
 | 21 | hgadmin | `powershell -ExecutionPolicy Bypass -File .\Uninstall-Dev.ps1`, then `where.exe homeguard` in a new prompt | Prints `Removed C:\Program Files\HomeGuard from the machine PATH.`; `where.exe` finds nothing. Reinstall afterwards if you continue testing |
+
+## M8 verification checklist (production installer)
+
+Start from the `baseline-clean` snapshot (no HomeGuard installed). On the development machine run `.\installer\Build-Package.ps1 -Zip` and `.\installer\dev\Publish.ps1`; copy `artifacts\HomeGuard-<version>` into the VM, plus `web-blocking-test-policy.json` and `app-blocking-test-policy.json` from `publish\` into the same folder. Run everything from that folder. `INSTALL` below is `powershell -ExecutionPolicy Bypass -File .\Install-HomeGuard.ps1`.
+
+| # | As | Do | Expect |
+|---|---|---|---|
+| 1 | hgadmin | A **non-elevated** PowerShell: `INSTALL -ChildAccount kid -PolicyPath .\web-blocking-test-policy.json` | Refused: the script needs to run as administrator. `Get-Service HomeGuard` finds nothing |
+| 2 | hgadmin | Elevated from here on. Make `kid` an admin for a moment: `Add-LocalGroupMember -SID S-1-5-32-544 -Member kid`; then `INSTALL -ChildAccount kid -PolicyPath .\web-blocking-test-policy.json` | `Refusing to install: 'kid' is a member of Administrators ...`; nothing installed (`Get-Service HomeGuard` finds nothing, no `C:\Program Files\HomeGuard`). Afterwards: `Remove-LocalGroupMember -SID S-1-5-32-544 -Member kid` |
+| 3 | hgadmin | `INSTALL -ChildAccount nobody -PolicyPath .\web-blocking-test-policy.json`, then the same with `-ChildAccount Users` | `Account 'nobody' was not found ...`; `'Users' is not a local user account ...`. Nothing installed |
+| 4 | hgadmin | `'{ "schemaVersion": 1 }' \| Set-Content $env:TEMP\bad.json; INSTALL -ChildAccount kid -PolicyPath $env:TEMP\bad.json` | The `[Schema]` problems, then `The policy is not valid. Nothing was installed or changed.` |
+| 5 | hgadmin | `INSTALL -ChildAccount kid` (no policy) | `No policy is installed yet: pass -PolicyPath <file>. ...` |
+| 6 | hgadmin | `INSTALL -ChildAccount kid -PolicyPath .\web-blocking-test-policy.json` | Steps from *Checking the child account(s)* (`kid (S-1-5-21-...): standard user`) to *Starting HomeGuard*, then `homeguard status` with version 30, `Policy file:  OK`, then the hardening checklist |
+| 7 | hgadmin | `Get-Service HomeGuard \| Select-Object Status, StartType`; `sc.exe qfailure HomeGuard`; `sc.exe qfailureflag HomeGuard`; `icacls C:\ProgramData\HomeGuard`; `Get-ChildItem 'C:\Program Files\HomeGuard'` | `Running`, `Automatic`; restart actions 5000/5000/60000 ms; failure flag `TRUE`; only SYSTEM and Administrators; the two exes, `appsettings.json`, symbols, `Uninstall-HomeGuard.ps1`, `HomeGuard.Setup.psm1` |
+| 8 | hgadmin | A **new** elevated prompt: `homeguard status`; `Get-Content C:\Windows\System32\drivers\etc\hosts`; `reg query HKLM\SOFTWARE\Policies\Google\Chrome` | Status as in row 6; the hosts section with the 5 names; `DnsOverHttpsMode` = `off` |
+| 9 | kid | `charmap`; `Resolve-DnsName example.com` | Closed; `0.0.0.0` / `::` |
+| 10 | hgadmin | Change the installed policy: `Copy-Item .\app-blocking-test-policy.json C:\ProgramData\HomeGuard\policy.json`; `homeguard reload` | `Policy version 20 is ... in force` |
+| 11 | hgadmin | Upgrade in place without a policy: `INSTALL -ChildAccount kid` | *Stopping the installed service (upgrade)*, files copied, service started; `homeguard status` still shows **version 20**: the installed policy was kept. Log: a service stop and start |
+| 12 | hgadmin | Upgrade with a policy: `INSTALL -ChildAccount kid -PolicyPath .\web-blocking-test-policy.json` | Status shows version 30 again |
+| 13 | hgadmin | `powershell -ExecutionPolicy Bypass -File 'C:\Program Files\HomeGuard\Uninstall-HomeGuard.ps1'`, answer `no` | `Cancelled.`; `Get-Service HomeGuard` still `Running` |
+| 14 | hgadmin | The same, answer `uninstall` | Cleanup lines (`Removed the HomeGuard section ...`, browser policies restored or removed), service and files removed, `Removed C:\Program Files\HomeGuard from the machine PATH.`, `Kept C:\ProgramData\HomeGuard ...`, `HomeGuard has been removed.` |
+| 15 | hgadmin | `Get-Service HomeGuard`; `Select-String HomeGuard C:\Windows\System32\drivers\etc\hosts`; `reg query HKLM\SOFTWARE\Policies\Google\Chrome`; `reg query HKLM\SOFTWARE\Policies\Mozilla`; `Test-Path 'C:\Program Files\HomeGuard'`; `where.exe homeguard` in a new prompt | No service; no hosts lines; both `reg query` report the key was not found (on `baseline-clean` there were no browser policies); `False`; not found |
+| 16 | kid | `charmap`; `Resolve-DnsName example.com` | Stays open; real addresses |
+| 17 | hgadmin | Reinstall over the kept data: `INSTALL -ChildAccount kid` | Installs using the kept `policy.json` (version 30) without `-PolicyPath` |
+| 18 | hgadmin | `powershell -ExecutionPolicy Bypass -File 'C:\Program Files\HomeGuard\Uninstall-HomeGuard.ps1' -RemoveData -Force` | No question asked; `Removing C:\ProgramData\HomeGuard...`, `Removing the Event Log source...`. Then `Test-Path C:\ProgramData\HomeGuard` and `[Diagnostics.EventLog]::SourceExists('HomeGuard')` are both `False` |
