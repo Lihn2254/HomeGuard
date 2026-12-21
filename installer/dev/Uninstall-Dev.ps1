@@ -3,10 +3,11 @@
     Removes the development install of HomeGuard from the test VM.
 
 .DESCRIPTION
-    Stops the service, removes HomeGuard's section from the hosts file (HomeGuard.Service.exe cleanup,
-    which also flushes the DNS cache), deletes the service and removes %ProgramFiles%\HomeGuard.
-    The data folder (%ProgramData%\HomeGuard: policy, last-known-good copy, logs) is kept unless
-    -RemoveData is given. From M6 the cleanup command also removes the browser policies.
+    Stops the service and runs HomeGuard.Service.exe cleanup, which removes HomeGuard's section from
+    the hosts file, flushes the DNS cache and restores the browser DoH policies to their values before
+    HomeGuard (backups in state.json). Then deletes the service and removes %ProgramFiles%\HomeGuard.
+    The data folder (%ProgramData%\HomeGuard: policy, last-known-good copy, state, logs) is kept unless
+    -RemoveData is given.
 
 .PARAMETER RemoveData
     Also delete %ProgramData%\HomeGuard.
@@ -54,9 +55,9 @@ Get-Process -Name 'HomeGuard.Service' -ErrorAction SilentlyContinue | Wait-Proce
 # Undo system changes only now that the service is stopped; a running service would restore them.
 $exe = Join-Path $InstallDir 'HomeGuard.Service.exe'
 if (Test-Path $exe) {
-    Write-Host 'Removing the HomeGuard section from the hosts file...'
+    Write-Host 'Removing the hosts section and restoring the browser policies...'
     & $exe cleanup
-    if ($LASTEXITCODE -ne 0) { Write-Warning "Cleanup failed with exit code $LASTEXITCODE; check $env:SystemRoot\System32\drivers\etc\hosts by hand." }
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Cleanup failed with exit code $LASTEXITCODE; check $env:SystemRoot\System32\drivers\etc\hosts and HKLM:\SOFTWARE\Policies by hand." }
 }
 
 if (Test-Path $InstallDir) {

@@ -96,3 +96,27 @@ If WMI events fail, the log shows `Process start watcher failed; retrying in ...
 | 16 | hgadmin | Copy the web test policy back in, then `powershell -ExecutionPolicy Bypass -File .\Uninstall-Dev.ps1` | Prints `Removed the HomeGuard section from ... and flushed the DNS cache.`; HOSTS matches step 1 again (plus your `nas.local` line from row 11) |
 
 Browsers may still reach blocked sites through their own encrypted DNS (DoH) until M6; test with `Resolve-DnsName` and `ping` here, not with a browser.
+
+## M6 verification checklist (browser DoH policies)
+
+Chrome, Edge and Firefox must be installed in the VM (section 1.4 of the build plan). Start from the M5 state: the web test policy in force (`example.com`, `www.example.com`, `example.net`, `www.example.net`, `api.example.net` blocked).
+
+| # | As | Do | Expect |
+|---|---|---|---|
+| 1 | hgadmin | Before installing the M6 build, create a Chrome policy of your own: `reg add HKLM\SOFTWARE\Policies\Google\Chrome /v DnsOverHttpsMode /t REG_SZ /d secure /f` | A pre-existing machine policy that HomeGuard must back up and later restore |
+| 2 | hgadmin | Install the M6 build | Log: five lines `<Browser>: set ... (HKLM key SOFTWARE\Policies\...)` for Chrome, Edge, Brave and Firefox (two values) |
+| 3 | hgadmin | `Get-Content C:\ProgramData\HomeGuard\state.json` | `registryBackups` with five entries; Chrome's has `"existed": true`, `"kind": "String"`, `"data": "secure"`; the others `"existed": false` |
+| 4 | kid | Chrome: `chrome://policy` → *Reload policies* | `DnsOverHttpsMode` = `off`, source *Platform*, level *Mandatory*, status OK |
+| 5 | kid | Edge: `edge://policy` → *Reload policies* | Same as row 4 |
+| 6 | kid | Firefox: `about:policies` | Active, `DNSOverHTTPS` with `Enabled: false`, `Locked: true` |
+| 7 | kid | Each browser's secure DNS setting (Chrome/Edge: Settings → Privacy → *Use secure DNS*; Firefox: Settings → Privacy & Security → DNS over HTTPS) | Off and greyed out, with a "managed by your organization" notice |
+| 8 | kid | Close each browser completely (check the tray for Edge), reopen, visit `http://example.com` and `https://www.example.net` | The page does not load in any of the three browsers |
+| 9 | kid | Visit `https://example.org` in each browser | Loads: only the listed domains fail |
+| 10 | hgadmin | `reg add HKLM\SOFTWARE\Policies\Microsoft\Edge /v DnsOverHttpsMode /t REG_SZ /d automatic /f`, wait up to 60 s | Log: `Edge: policy value DnsOverHttpsMode (HKLM key ...) was changed or removed; restored it`; `reg query` shows `off` again |
+| 11 | hgadmin | `reg delete HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS /f`, wait up to 60 s | Both Firefox values are back |
+| 12 | hgadmin | `powershell -ExecutionPolicy Bypass -File .\Uninstall-Dev.ps1` | Output: `Restored SOFTWARE\Policies\Google\Chrome\DnsOverHttpsMode.` and `Removed ...` for the other four |
+| 13 | hgadmin | `reg query HKLM\SOFTWARE\Policies\Google\Chrome /v DnsOverHttpsMode`; `reg query HKLM\SOFTWARE\Policies\Mozilla` | Chrome is back to `secure` (row 1); the Mozilla key no longer exists (HomeGuard created it). Afterwards remove your own value: `reg delete HKLM\SOFTWARE\Policies\Google\Chrome /v DnsOverHttpsMode /f` |
+
+### After a major browser update
+
+Browsers occasionally rename or retire policies. After a major Chrome, Edge or Firefox update on the laptop (or at least monthly), repeat rows 4–8 as the child: the policy page shows the DoH policy without errors, the setting is greyed out, and a blocked domain does not load. If a policy page reports the policy as unknown or deprecated, update `client/HomeGuard.Core/Web/BrowserPolicies.cs`.

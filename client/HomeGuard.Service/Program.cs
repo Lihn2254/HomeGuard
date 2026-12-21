@@ -38,7 +38,7 @@ try
     if (isCleanup)
     {
         using var loggerFactory = LoggerFactory.Create(_ => { });
-        return await CleanupCommand.RunAsync(options, new WindowsDnsCache(loggerFactory.CreateLogger<WindowsDnsCache>()), Console.Out).ConfigureAwait(false);
+        return await CleanupCommand.RunAsync(options, new WindowsDnsCache(loggerFactory.CreateLogger<WindowsDnsCache>()), new WindowsPolicyRegistry(), Console.Out).ConfigureAwait(false);
     }
 
     var dryRunForced = options.ApplyConsoleSafety(isWindowsService);
@@ -57,6 +57,7 @@ try
     builder.Services.AddSingleton(TimeProvider.System);
     builder.Services.AddSingleton(new PolicyStore(options.DataDirectory));
     builder.Services.AddSingleton<PauseState>();
+    builder.Services.AddSingleton<ServiceStateStore>();
 
     // App blocker (M4).
     builder.Services.AddSingleton(new ProtectedProcessGuard(ProtectedPaths.ForThisMachine(AppContext.BaseDirectory)));
@@ -70,11 +71,16 @@ try
     builder.Services.AddSingleton<HostsFileWriter>();
     builder.Services.AddSingleton<IDnsCache, WindowsDnsCache>();
 
+    // Browser DoH policies (M6).
+    builder.Services.AddSingleton<IPolicyRegistry>(new WindowsPolicyRegistry());
+    builder.Services.AddSingleton<BrowserPolicyEnforcer>();
+
     // Order matters: hosted services start in registration order, and the policy must be loaded
     // before any enforcer (M4-M6) starts.
     builder.Services.AddHostedService<PolicyWatcherService>();
     builder.Services.AddHostedService<AppBlockerService>();
     builder.Services.AddHostedService<HostsGuardService>();
+    builder.Services.AddHostedService<BrowserPolicyService>();
 
     using var host = builder.Build();
 

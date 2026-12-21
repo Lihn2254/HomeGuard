@@ -18,7 +18,7 @@ Update the status column as work moves along. The first milestone that is not **
 | M3 | App blocking: rule matching engine (pure logic) | Done | M1 |
 | M4 | App blocking: process monitoring and termination | Done | M2, M3 |
 | M5 | Web blocking: managed `hosts` section, DNS flush, tamper re-apply | Done | M2 |
-| M6 | Web blocking: browser DoH policies | Not started | M5 |
+| M6 | Web blocking: browser DoH policies | Done | M5 |
 | M7 | Admin CLI and service control channel | Not started | M4, M6 |
 | M8 | Production installer and uninstaller | Not started | M7 |
 | M9 | Acceptance testing in the VM, then deployment to the laptop | Not started | M8 |
@@ -26,7 +26,7 @@ Update the status column as work moves along. The first milestone that is not **
 
 Status values: **Not started**, **In progress**, **Blocked**, **Done**. A milestone is Done only when all of its exit criteria are checked.
 
-**Next step:** M6.
+**Next step:** M7.
 
 ---
 
@@ -344,7 +344,7 @@ Each milestone lists its goal, tasks, deliverables and exit criteria. Estimates 
 
 **Tasks**
 
-- [ ] `BrowserPolicyService` writes and re-asserts (on start and every check interval) these machine-wide policies:
+- [x] `BrowserPolicyService` writes and re-asserts (on start and every check interval) these machine-wide policies:
 
   | Browser | Location | Value |
   |---|---|---|
@@ -353,15 +353,17 @@ Each milestone lists its goal, tasks, deliverables and exit criteria. Estimates 
   | Firefox | `HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS` | `Enabled` (DWORD) = `0`, `Locked` (DWORD) = `1` |
 
   Firefox reads registry policies on Windows, which survives Firefox updates better than a `policies.json` in the install folder. Keep `policies.json` as the fallback if testing shows otherwise.
-- [ ] Record prior values in `state.json` before overwriting, so the uninstaller can restore them.
-- [ ] *Nice to have:* the same `DnsOverHttpsMode` policy for Brave (`HKLM\SOFTWARE\Policies\BraveSoftware\Brave`), since it is Chromium-based and might be installed later.
-- [ ] Document a re-verification step after major browser updates (risk listed in the overview).
+  - *As built:* the list lives in `client/HomeGuard.Core/Web/BrowserPolicies.cs`. Values are only written when they differ; a value changed or deleted by someone else is put back with a Warning. The policies stay in force while enforcement is paused, since they block nothing by themselves. Honours `DryRun`.
+- [x] Record prior values in `state.json` before overwriting, so the uninstaller can restore them.
+  - *As built:* `registryBackups` in `state.json`, written once per value before HomeGuard first changes it (an unreadable `state.json` is never overwritten). `HomeGuard.Service.exe cleanup` restores each value or deletes it if it did not exist, removes HomeGuard's values that have no backup, and deletes policy keys left empty (never `SOFTWARE\Policies` itself).
+- [x] *Nice to have:* the same `DnsOverHttpsMode` policy for Brave (`HKLM\SOFTWARE\Policies\BraveSoftware\Brave`), since it is Chromium-based and might be installed later.
+- [x] Document a re-verification step after major browser updates (risk listed in the overview). *As built:* "After a major browser update" in `installer/dev/README.md`.
 
-**Exit criteria (in the VM, as `kid`; run the M4 checklist in `installer/dev/README.md`)**
+**Exit criteria (in the VM, as `kid`; run the M6 checklist in `installer/dev/README.md`)**
 
-- [ ] `chrome://policy`, `edge://policy` and `about:policies` show the DoH policy as active and enforced.
-- [ ] The secure DNS toggle in each browser's settings is greyed out / "managed by your organization".
-- [ ] A blocked domain fails to load in all three browsers (close and reopen the browser first; browsers keep their own short-lived DNS caches and open connections).
+- [x] `chrome://policy`, `edge://policy` and `about:policies` show the DoH policy as active and enforced.
+- [x] The secure DNS toggle in each browser's settings is greyed out / "managed by your organization".
+- [x] A blocked domain fails to load in all three browsers (close and reopen the browser first; browsers keep their own short-lived DNS caches and open connections).
 
 ---
 

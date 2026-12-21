@@ -16,8 +16,22 @@ public sealed record ServiceState
     [JsonConverter(typeof(UtcTimestampConverter))]
     public DateTimeOffset? PausedUntilUtc { get; init; }
 
+    /// <summary>
+    /// What each managed registry value looked like before HomeGuard first changed it, so the
+    /// uninstaller can put it back (M6). One entry per key and value name.
+    /// </summary>
+    public IReadOnlyList<RegistryValueBackup>? RegistryBackups { get; init; }
+
     public bool IsPausedAt(DateTimeOffset now) => PausedUntilUtc is { } until && until > now;
 }
+
+/// <summary>A registry value as it was before HomeGuard changed it.</summary>
+/// <param name="Key">Path below HKEY_LOCAL_MACHINE.</param>
+/// <param name="Name">Value name.</param>
+/// <param name="Existed">False when the value did not exist: restoring means deleting it.</param>
+/// <param name="Kind">The original RegistryValueKind name (String, ExpandString, DWord, QWord, MultiString, Binary).</param>
+/// <param name="Data">The original data as text: as-is for strings, decimal for numbers, NUL-separated for multi-strings, base64 for binary.</param>
+public sealed record RegistryValueBackup(string Key, string Name, bool Existed, string? Kind = null, string? Data = null);
 
 /// <summary>Reads and writes state.json.</summary>
 public static class ServiceStateFile
