@@ -328,7 +328,7 @@ Each milestone lists its goal, tasks, deliverables and exit criteria. Estimates 
 - [x] On pause (M7): remove the section's entries (keep the markers) and restore them when the pause ends.
   - *As built:* reads `state.json` like the app blocker; the change applies at the next check (at most 60 s).
 - [x] Watch for Microsoft Defender flagging the `hosts` file (it reacts to redirects of some well-known domains). Note any domains that trigger it.
-  - *As built:* no detection in the VM with the test domains (xample.com, xample.net). Re-check with the real D1 domains before M9.
+  - *As built:* no detection in the VM with the test domains (`example.com`, `example.net`). Re-check with the real D1 domains before M9.
 
 **Exit criteria**
 
