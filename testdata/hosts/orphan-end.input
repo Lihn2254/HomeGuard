@@ -1,0 +1,6 @@
+# top
+10.0.0.1 printer.local
+0.0.0.0 old.example
+:: old.example
+# <<< HomeGuard managed section <<<
+# bottom

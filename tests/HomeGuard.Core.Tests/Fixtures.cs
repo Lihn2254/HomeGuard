@@ -13,10 +13,12 @@ internal static class Fixtures
 
     public static string InvalidExpectationsPath => Path.Combine(Root, "testdata", "policies", "invalid-expectations.json");
 
-    public static TheoryData<string> FileNames(string directory)
+    public static string Hosts => Path.Combine(Root, "testdata", "hosts");
+
+    public static TheoryData<string> FileNames(string directory, string pattern = "*.json")
     {
         var data = new TheoryData<string>();
-        foreach (var file in Directory.GetFiles(directory, "*.json").Order(StringComparer.Ordinal))
+        foreach (var file in Directory.GetFiles(directory, pattern).Order(StringComparer.Ordinal))
         {
             data.Add(Path.GetFileName(file));
         }

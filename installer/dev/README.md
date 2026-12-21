@@ -71,3 +71,28 @@ Get-Content C:\ProgramData\HomeGuard\logs\homeguard-*.log -Tail 20 -Wait
 | 13 | hgadmin | `Select-String 'ms after it started' C:\ProgramData\HomeGuard\logs\*.log` | Every new-launch block (rows 4–6) is around 1000 ms or less |
 
 If WMI events fail, the log shows `Process start watcher failed; retrying in ...` and blocking still happens, but only through the 15-second sweep. Report that line if you see it.
+
+## M5 verification checklist (web blocking, hosts file)
+
+`web-blocking-test-policy.json` blocks 5 names: `example.com` and `www.example.com` (`includeWww`), plus `example.net`, `www.example.net` and `api.example.net` (a domain is always blocked itself; its `subdomains` add the rest). `example.org` is not blocked. Keep the log tail from the M4 checklist open. `HOSTS` below is `C:\Windows\System32\drivers\etc\hosts`.
+
+| # | As | Do | Expect |
+|---|---|---|---|
+| 1 | hgadmin | Before installing the M5 build: `Get-Content $env:SystemRoot\System32\drivers\etc\hosts` and keep the output | The stock file, no HomeGuard lines |
+| 2 | hgadmin | Install the M5 build, then `Copy-Item .\web-blocking-test-policy.json C:\ProgramData\HomeGuard\policy.json` | Log: `Policy version 30 in force`, then `Hosts file ... updated: 5 name(s) blocked (policy changed); DNS cache flushed` |
+| 3 | hgadmin | `Get-Content HOSTS` | The stock content unchanged, then the `# >>> HomeGuard managed section` block with `0.0.0.0` and `::` lines for the 5 names |
+| 4 | kid | `Resolve-DnsName example.com` and `Resolve-DnsName www.example.net` | `0.0.0.0` and/or `::` |
+| 5 | kid | `nslookup example.com` | Real addresses: nslookup asks the DNS server directly and skips the hosts file. This is the comparison, not a failure |
+| 6 | kid | `Resolve-DnsName example.org` | Real addresses (not in the policy) |
+| 7 | kid | `ping www.example.com` | The address in brackets is `0.0.0.0` or `::`, never a real server |
+| 8 | kid | Open HOSTS in Notepad, change something, save | Access denied (standard users cannot write the hosts file) |
+| 9 | hgadmin | Elevated Notepad: delete the line `0.0.0.0 example.com` inside the section, save | Within a few seconds the line is back. Log: `The HomeGuard section of ... was altered; restoring it` (also a Warning in Event Viewer) |
+| 10 | hgadmin | Elevated Notepad: delete the `# <<< HomeGuard managed section <<<` line, save | Restored within a few seconds, with exactly one section and no stray lines |
+| 11 | hgadmin | Elevated Notepad: add `10.0.0.5 nas.local` above the section, save | The line stays; no "altered" warning |
+| 12 | hgadmin | Pause (M4 row 9 command), wait up to 60 s | Log: `HomeGuard section of ... emptied while enforcement is paused`; `Resolve-DnsName example.com` gives real addresses; the markers remain |
+| 13 | hgadmin | `Remove-Item C:\ProgramData\HomeGuard\state.json`, wait up to 60 s | The 5 names are back; `Resolve-DnsName example.com` gives `0.0.0.0` / `::` again |
+| 14 | hgadmin | `Copy-Item .\app-blocking-test-policy.json C:\ProgramData\HomeGuard\policy.json` (no domains) | Log: `... updated: 0 name(s) blocked`; the section has only its two markers |
+| 15 | hgadmin | Windows Security → Virus & threat protection → Protection history | No detection about the hosts file (e.g. `SettingsModifier:Win32/HostsFileHijack`). If there is one, note which domains were in the policy |
+| 16 | hgadmin | Copy the web test policy back in, then `powershell -ExecutionPolicy Bypass -File .\Uninstall-Dev.ps1` | Prints `Removed the HomeGuard section from ... and flushed the DNS cache.`; HOSTS matches step 1 again (plus your `nas.local` line from row 11) |
+
+Browsers may still reach blocked sites through their own encrypted DNS (DoH) until M6; test with `Resolve-DnsName` and `ping` here, not with a browser.

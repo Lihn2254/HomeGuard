@@ -1,0 +1,9 @@
+# top
+10.0.0.1 printer.local
+# >>> HomeGuard managed section - do not edit, changes are overwritten >>>
+0.0.0.0 example.com
+:: example.com
+0.0.0.0 www.example.com
+:: www.example.com
+# <<< HomeGuard managed section <<<
+# bottom

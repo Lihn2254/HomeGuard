@@ -17,7 +17,7 @@ Update the status column as work moves along. The first milestone that is not **
 | M2 | Service skeleton: hosting, logging, config, policy watcher, dev install scripts | Done | M1 |
 | M3 | App blocking: rule matching engine (pure logic) | Done | M1 |
 | M4 | App blocking: process monitoring and termination | Done | M2, M3 |
-| M5 | Web blocking: managed `hosts` section, DNS flush, tamper re-apply | Not started | M2 |
+| M5 | Web blocking: managed `hosts` section, DNS flush, tamper re-apply | Done | M2 |
 | M6 | Web blocking: browser DoH policies | Not started | M5 |
 | M7 | Admin CLI and service control channel | Not started | M4, M6 |
 | M8 | Production installer and uninstaller | Not started | M7 |
@@ -26,7 +26,7 @@ Update the status column as work moves along. The first milestone that is not **
 
 Status values: **Not started**, **In progress**, **Blocked**, **Done**. A milestone is Done only when all of its exit criteria are checked.
 
-**Next step:** M5.
+**Next step:** M6.
 
 ---
 
@@ -310,25 +310,31 @@ Each milestone lists its goal, tasks, deliverables and exit criteria. Estimates 
 
 **Tasks**
 
-- [ ] `HostsSectionRenderer` (Core, pure): policy → lines. For each domain: the domain itself, `www.` if `includeWww`, and each listed subdomain; each name mapped to both `0.0.0.0` and `::`. Sorted and de-duplicated for stable output.
-- [ ] `HostsFileMerger` (Core, pure): replace the text between markers, keeping everything outside them byte-for-byte:
+- [x] `HostsSectionRenderer` (Core, pure): policy → lines. For each domain: the domain itself, `www.` if `includeWww`, and each listed subdomain; each name mapped to both `0.0.0.0` and `::`. Sorted and de-duplicated for stable output.
+- [x] `HostsFileMerger` (Core, pure): replace the text between markers, keeping everything outside them byte-for-byte:
   ```
   # >>> HomeGuard managed section - do not edit, changes are overwritten >>>
   ...
   # <<< HomeGuard managed section <<<
   ```
   Handle: no section yet (append), duplicated or orphaned markers (repair), CRLF vs LF, a missing trailing newline, and a UTF-8 BOM. Fixtures in `testdata/hosts/`.
-- [ ] `HostsFileWriter` (Service): write to a temp file in the same folder, then `File.Replace` for atomicity; only write when content actually differs. If the file is read-only or locked (some antivirus tools), retry with backoff and log.
-- [ ] Flush the DNS cache after each write (`DnsFlushResolverCache`, fallback `ipconfig /flushdns`).
-- [ ] `HostsGuardService`: `FileSystemWatcher` on `%windir%\System32\drivers\etc` + periodic check (default 60 s) that re-renders and re-applies when the managed section differs from the expected one.
-- [ ] On pause (M7): remove the section's entries (keep the markers) and restore them when the pause ends.
-- [ ] Watch for Microsoft Defender flagging the `hosts` file (it reacts to redirects of some well-known domains). Note any domains that trigger it.
+  - *As built:* works on bytes, line by line, so content outside the section (any encoding, BOM, the user's line endings) is copied unchanged. The section uses the file's own line ending. Repairs: duplicate sections merge into one at the first one's place; an orphaned begin or end marker takes the adjacent `0.0.0.0`/`::` entry lines with it and keeps the user's lines. Passing no entries removes the section entirely (used by `cleanup`).
+- [x] `HostsFileWriter` (Service): write to a temp file in the same folder, then `File.Replace` for atomicity; only write when content actually differs. If the file is read-only or locked (some antivirus tools), retry with backoff and log.
+  - *As built:* uses `AtomicFile` (temp file + `File.Replace`); retries after 0.5 s, 2 s and 5 s, then waits for the next check. A read-only attribute is cleared for the write and set again afterwards.
+- [x] Flush the DNS cache after each write (`DnsFlushResolverCache`, fallback `ipconfig /flushdns`).
+- [x] `HostsGuardService`: `FileSystemWatcher` on `%windir%\System32\drivers\etc` + periodic check (default 60 s) that re-renders and re-applies when the managed section differs from the expected one.
+  - *As built:* also re-applies after every policy change. A difference while the rules are unchanged is logged as a Warning ("was altered; restoring it"), which also reaches the Event Log. Honours `DryRun`.
+- [x] *As built:* `HomeGuard.Service.exe cleanup` removes the section and flushes DNS. `Uninstall-Dev.ps1` runs it after stopping the service; M8's uninstaller and M6's browser policies will reuse it.
+- [x] On pause (M7): remove the section's entries (keep the markers) and restore them when the pause ends.
+  - *As built:* reads `state.json` like the app blocker; the change applies at the next check (at most 60 s).
+- [x] Watch for Microsoft Defender flagging the `hosts` file (it reacts to redirects of some well-known domains). Note any domains that trigger it.
+  - *As built:* no detection in the VM with the test domains (xample.com, xample.net). Re-check with the real D1 domains before M9.
 
 **Exit criteria**
 
-- [ ] Unit tests: merging is idempotent, user content outside the markers survives, all edge cases above.
-- [ ] In the VM: after a policy save, `Resolve-DnsName example.com` (and `nslookup`, which skips the hosts file, for comparison) shows the block; `ping www.example.com` resolves to `0.0.0.0`.
-- [ ] As `hgadmin`, deleting a line inside the section → restored within the check interval.
+- [x] Unit tests: merging is idempotent, user content outside the markers survives, all edge cases above.
+- [x] In the VM: after a policy save, `Resolve-DnsName example.com` (and `nslookup`, which skips the hosts file, for comparison) shows the block; `ping www.example.com` resolves to `0.0.0.0`.
+- [x] As `hgadmin`, deleting a line inside the section → restored within the check interval.
 
 ---
 

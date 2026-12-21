@@ -7,6 +7,7 @@ using HomeGuard.Service.Hosting;
 using HomeGuard.Service.Policies;
 using HomeGuard.Service.Security;
 using HomeGuard.Service.State;
+using HomeGuard.Service.Web;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Options;
 using Serilog;
@@ -14,11 +15,14 @@ using Serilog;
 var isWindowsService = WindowsServiceHelpers.IsWindowsService();
 Log.Logger = ServiceLogging.CreateBootstrapLogger(isWindowsService);
 
+// "HomeGuard.Service.exe cleanup" (uninstall scripts): undo system changes and exit.
+var isCleanup = args.Length > 0 && string.Equals(args[0], CleanupCommand.Verb, StringComparison.OrdinalIgnoreCase);
+
 try
 {
     var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
     {
-        Args = args,
+        Args = isCleanup ? args[1..] : args,
         // A service starts in System32; settings live next to the executable.
         ContentRootPath = AppContext.BaseDirectory,
     });
@@ -29,6 +33,12 @@ try
     if (invalid.Count > 0)
     {
         throw new InvalidOperationException("Invalid settings in appsettings.json: " + string.Join(" ", invalid));
+    }
+
+    if (isCleanup)
+    {
+        using var loggerFactory = LoggerFactory.Create(_ => { });
+        return await CleanupCommand.RunAsync(options, new WindowsDnsCache(loggerFactory.CreateLogger<WindowsDnsCache>()), Console.Out).ConfigureAwait(false);
     }
 
     var dryRunForced = options.ApplyConsoleSafety(isWindowsService);
@@ -56,10 +66,15 @@ try
     builder.Services.AddSingleton<IProcessStartSource, WmiProcessStartSource>();
     builder.Services.AddSingleton<AppEnforcer>();
 
+    // Web blocker (M5).
+    builder.Services.AddSingleton<HostsFileWriter>();
+    builder.Services.AddSingleton<IDnsCache, WindowsDnsCache>();
+
     // Order matters: hosted services start in registration order, and the policy must be loaded
     // before any enforcer (M4-M6) starts.
     builder.Services.AddHostedService<PolicyWatcherService>();
     builder.Services.AddHostedService<AppBlockerService>();
+    builder.Services.AddHostedService<HostsGuardService>();
 
     using var host = builder.Build();
 

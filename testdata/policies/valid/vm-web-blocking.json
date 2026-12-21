@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "policyVersion": 30,
+  "updatedAtUtc": "2026-12-20T14:00:00Z",
+  "apps": {
+    "blocked": [
+      {
+        "label": "Character Map",
+        "match": {
+          "originalFileName": "charmap.exe",
+          "sha256": null,
+          "publisher": null,
+          "packageFamilyName": null
+        }
+      }
+    ]
+  },
+  "web": {
+    "blockedDomains": [
+      { "domain": "example.com", "includeWww": true, "subdomains": [] },
+      { "domain": "example.net", "includeWww": false, "subdomains": ["www", "api"] }
+    ]
+  }
+}

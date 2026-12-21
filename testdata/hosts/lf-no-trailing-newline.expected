@@ -1,0 +1,8 @@
+127.0.0.1 dev.local
+192.168.1.10 nas.local
+# >>> HomeGuard managed section - do not edit, changes are overwritten >>>
+0.0.0.0 example.com
+:: example.com
+0.0.0.0 www.example.com
+:: www.example.com
+# <<< HomeGuard managed section <<<
